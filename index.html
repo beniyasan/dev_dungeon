@@ -258,7 +258,7 @@ const CARDS={
   top:    {type:'skl',cost:0,target:false,opt:'-b',  man:'プロセスの状況を表示する',optman:'バッチモードで一気に出力する', desc:u=>'カードを '+(u?3:2)+' 枚引く'},
   watch:  {type:'pow',cost:2,target:false,opt:'-n1', man:'コマンドを定期的に実行する',optman:'1 秒ごとに実行する', desc:u=>'この戦闘のあいだ、毎ターン開始時にランダムな敵へ '+(u?5:3)+' ダメージ'},
   sudo:   {type:'skl',cost:1,prefix:true, opt:'-n',  man:'root としてコマンドを実行する',optman:'パスワードを聞かない（コスト 0 になる）', desc:u=>'直後に書いたコマンドの効果が 2 倍。使うと廃棄'+(u?'。コスト 0':'')},
-  '!!':   {type:'skl',cost:1,target:false,opt:null,  man:'直前のコマンドを繰り返す（bash の履歴展開）', desc:()=>'このターン直前に使ったコマンドをもう一度（対象も同じ）'},
+  '!!':   {type:'skl',cost:1,target:false,opt:null,  man:'直前のコマンドを繰り返す（bash の履歴展開）', desc:()=>'このターン直前に使ったコマンドをもう一度（対象も sudo の効果も同じ）'},
   core:   {type:'curse',cost:1,opt:null, man:'異常終了したプロセスのメモリダンプ', desc:()=>'実行できないゴミ。rm core で廃棄できる（CPU 1）'}
 };
 const CARD_CLS={atk:'k-atk',skl:'k-skl',pow:'k-pow',curse:'k-curse'};
@@ -812,15 +812,16 @@ function playCards(stages){
     if(pl.sudoCard){ C.hand.splice(C.hand.indexOf(pl.sudoCard),1); C.exh.push(pl.sudoCard); ev('sudo: root 権限で実行する。効果 2 倍。','good'); }
     (CARDS[pl.card.cmd].type==='pow'?C.exh:C.disc).push(pl.card);
     runCard(pl.card.cmd,pl.card.up,pl.target,pl.sudoCard?2:1,pl.args);
-    if(pl.card.cmd!=='!!') C.last={cmd:pl.card.cmd,up:pl.card.up,pid:pl.target?pl.target.pid:null,args:pl.args};
+    if(pl.card.cmd!=='!!') C.last={cmd:pl.card.cmd,up:pl.card.up,pid:pl.target?pl.target.pid:null,args:pl.args,m:pl.sudoCard?2:1};
   }
   if(G.over||!G.C) return;
   if(!here().length) endCombat(false); else E.showHand=true;
 }
 function runCard(cmd,up,target,m,args){
   const C=G.C, S=G.str;
-  const live=t=>{ if(t&&G.host.procs.includes(t)&&t.dir===G.cwd) return t; const vs=visible(); return vs.length?vs[0]:null; };
-  const gone=()=>ev(cmd+': 対象がもういない。','dim');
+  // 計画時に決めた対象だけを狙う。途中で倒れていたら、別の敵には付け替えずに空振りする
+  const live=t=>(t&&G.host.procs.includes(t)&&t.dir===G.cwd)?t:null;
+  const gone=()=>ev(cmd+': 対象のプロセスはもう終了している。空振りした。','dim');
   switch(cmd){
     case 'kill':  { const t=live(target); if(!t) return gone(); hit(t,((up?10:6)+S)*m,!up); break; }
     case 'pkill': { const t=live(target); if(!t) return gone(); hit(t,((up?5:3)+S)*m,!up); break; }
@@ -839,8 +840,8 @@ function runCard(cmd,up,target,m,args){
     case 'watch': { C.watch+=(up?5:3)*m; ev('watch を常駐させた。毎ターン開始時にランダムな敵へ '+C.watch+' ダメージ。','good'); break; }
     case '!!': {
       const L=C.last; if(!L) return ev('!!: 繰り返すコマンドがない。','dim');
-      ev('!! → '+L.cmd+(L.up&&CARDS[L.cmd].opt?' '+CARDS[L.cmd].opt:''),'dim');
-      runCard(L.cmd,L.up,L.pid?here().find(x=>x.pid===L.pid):null,m,L.args); break;
+      ev('!! → '+(L.m>1?'sudo ':'')+L.cmd+(L.up&&CARDS[L.cmd].opt?' '+CARDS[L.cmd].opt:''),'dim');
+      runCard(L.cmd,L.up,L.pid?here().find(x=>x.pid===L.pid):null,m*(L.m||1),L.args); break;
     }
   }
 }
@@ -1195,8 +1196,10 @@ const CMDS={
         if(G.over) return;
         const mv=intent(pr);
         if(mv.t!=='a') continue;
-        const d=atkValue(pr,mv), took=hurt(d,pr.name);
-        ev('背を向けた隙に '+nameOf(pr)+' の攻撃 '+d+'。'+(took?took+' ダメージ。':'ブロックした。'),took?'bad':'good');
+        for(let i=0;i<(mv.x||1)&&!G.over;i++){
+          const d=atkValue(pr,mv), took=hurt(d,pr.name);
+          ev('背を向けた隙に '+nameOf(pr)+' の攻撃 '+d+'。'+(took?took+' ダメージ。':'ブロックした。'),took?'bad':'good');
+        }
       }
       if(G.over) return;
       endCombat(true); E.fled=true;

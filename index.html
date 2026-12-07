@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>/dev/dungeon</title>
+<title>~/bin/deckd</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+1+Code:wght@400;600&display=swap" rel="stylesheet">
@@ -20,6 +20,7 @@
   --leaf:#93d58f;    /* executables, good news */
   --coral:#ff7566;   /* damage */
   --rose:#e58fb8;    /* archives */
+  --pit:#15111c;     /* battle stage */
   --mono:"M PLUS 1 Code","Osaka-Mono","MS Gothic",ui-monospace,Menlo,Consolas,monospace;
   --display:"DotGothic16","M PLUS 1 Code","MS Gothic",monospace;
   color-scheme:dark;
@@ -65,8 +66,14 @@ body{
 .ps-user{color:var(--leaf)}
 .ps-path{color:var(--sky)}
 .head{color:var(--ink);font-weight:600}
-.tip{background:var(--amber);color:var(--bg);font-family:var(--display);padding:1px 8px;margin-right:10px;border:1px solid var(--amber)}
-.tip.soft{background:transparent;color:var(--amber)}
+.ln .tip{background:var(--amber);color:var(--bg);font-family:var(--display);padding:1px 8px;margin-right:10px;border:1px solid var(--amber)}
+.ln .tip.soft{background:transparent;color:var(--amber)}
+.k-atk{color:var(--coral);font-weight:600}
+.k-skl{color:var(--sky);font-weight:600}
+.k-pow{color:var(--rose);font-weight:600}
+.k-curse{color:var(--dim)}
+.status .host.fight{background:var(--coral)}
+.c-shop{color:var(--amber);font-weight:600}
 
 .prompt-line{display:flex;align-items:baseline;gap:0;border-left:2px solid transparent;margin-left:-8px;padding-left:6px}
 .prompt-line:focus-within{border-left-color:var(--amber)}
@@ -74,6 +81,61 @@ body{
 #cmd{
   flex:1;min-width:0;background:transparent;border:0;outline:0;padding:0;margin:0;
   color:var(--ink);font:inherit;caret-color:var(--amber);
+}
+
+/* 戦闘ステージ: 戦闘中だけ画面の上 1/3 ほどを使う */
+.stage{
+  flex:0 0 auto;min-height:36%;max-height:52%;display:flex;flex-direction:column;gap:4px;
+  padding:8px 16px 10px;border-bottom:1px solid var(--line);overflow:hidden;--cap:22px;
+  background:radial-gradient(ellipse 70% 90% at 50% 115%,rgba(255,70,55,.16),transparent 70%),var(--pit);
+}
+.stage[hidden]{display:none}
+.stage[data-n="2"]{--cap:17px}
+.stage[data-n="3"]{--cap:13px}
+.stage[data-n="4"]{--cap:10.5px}
+.stage-head{display:flex;justify-content:space-between;gap:16px;color:var(--dim);font-size:12px;white-space:pre}
+.stage-head .r{color:var(--amber)}
+.foes{flex:1;min-height:0;display:flex;align-items:flex-end;justify-content:safe center;gap:8px 44px;overflow-x:auto;overflow-y:hidden;scrollbar-color:var(--line) transparent}
+.foe{flex:none;display:flex;flex-direction:column;align-items:center;font-size:13px;line-height:1.45}
+/* 行数の多いアートほど小さくして、ステージの高さに収める */
+.foe .art{
+  margin:0 0 6px;font-family:var(--mono);line-height:1.08;white-space:pre;color:var(--ink);
+  font-size:clamp(8px,calc(27vh / var(--rows,8)),var(--cap));
+  animation:lurk 3.4s ease-in-out infinite;
+}
+.foe:nth-child(2n) .art{animation-delay:-1.3s}
+.foe:nth-child(3n) .art{animation-delay:-2.2s}
+@keyframes lurk{50%{transform:translateY(-3px)}}
+/* 攻撃態勢の敵は赤くにじんで脈打つ */
+.foe.atk .art{animation:lurk 3.4s ease-in-out infinite,menace 1.5s ease-in-out infinite}
+@keyframes menace{0%,100%{text-shadow:0 0 0 transparent}50%{text-shadow:0 0 10px rgba(255,80,60,.85),0 0 2px rgba(255,80,60,.6)}}
+.foe[data-name="bug"] .art{color:#a6d38e}
+.foe[data-name="worm"] .art{color:#e79ab9}
+.foe[data-name="zombie"] .art{color:#9fb7a4}
+.foe[data-name="forkbomb"] .art{color:var(--amber)}
+.foe[data-name="daemon"] .art{color:var(--coral)}
+.foe[data-name="oom_killer"] .art{color:#d9d2e6}
+.foe[data-name="rootkit"] .art{color:#ff5c6c;animation:lurk 3.4s ease-in-out infinite,glitch 5s steps(1) infinite}
+.foe[data-name="rootkit"].atk .art{animation:lurk 3.4s ease-in-out infinite,glitch 5s steps(1) infinite,menace 1.5s ease-in-out infinite}
+.foe[data-name="hidden"] .art{color:var(--dim);animation:lurk 3.4s ease-in-out infinite,glitch 4s steps(1) infinite}
+@keyframes glitch{0%,91%,100%{opacity:1;filter:none}92%{opacity:.35;filter:blur(.6px)}94%{opacity:1}96%{opacity:.55;filter:blur(.3px)}}
+.foe-name{color:var(--coral);font-weight:600}
+.foe-hp{white-space:pre;color:var(--ink)}
+.foe-intent{color:var(--dim)}
+.foe-intent.atk{color:var(--amber)}
+.foe-st{color:var(--sky);font-size:12px}
+.foe.hurt .art,.foe[data-name].hurt .art{animation:foehit .36s steps(3)}
+@keyframes foehit{0%{transform:translateX(-5px);color:var(--coral)}50%{transform:translateX(5px);color:var(--ink)}100%{transform:none}}
+.foe.dead .art,.foe[data-name].dead .art{opacity:.22;animation:none}
+.foe.dead .foe-name,.foe.dead .foe-hp{color:var(--dim)}
+@media (prefers-reduced-motion:reduce){.foe .art,.foe[data-name] .art,.foe.atk .art,.foe.hurt .art{animation:none}.foe.atk .art{text-shadow:0 0 8px rgba(255,80,60,.7)}}
+@media (max-width:560px){
+  .stage{padding:6px 10px 8px;--cap:clamp(9px,3.6vw,15px)}
+  .stage[data-n="2"]{--cap:clamp(8px,2.6vw,11px)}
+  .stage[data-n="3"],.stage[data-n="4"]{--cap:clamp(7px,2vw,9px)}
+  .foes{gap:6px 16px}
+  .foe{font-size:11px}
+  .foe-st{font-size:10px}
 }
 
 .keys{display:none;gap:6px;padding:6px 16px;background:var(--bg-2);border-top:1px solid var(--line);overflow-x:auto}
@@ -108,10 +170,15 @@ body{
 </head>
 <body>
 <header class="strip">
-  <h1>/dev/dungeon</h1>
-  <p class="tip">Linux コマンドで潜るローグライク。一覧は help、Tab で補完。手が止まるとヒントが出る。</p>
+  <h1>~/bin/deckd</h1>
+  <p class="tip">// 引いたコマンドが、お前の武器だ。</p>
   <p class="seed" id="seed"></p>
 </header>
+
+<section class="stage" id="stage" aria-label="戦闘中の敵" hidden>
+  <div class="stage-head"><span id="stage-l"></span><span class="r" id="stage-r"></span></div>
+  <div class="foes" id="foes"></div>
+</section>
 
 <main id="screen" aria-live="polite">
   <div id="out"></div>
@@ -137,7 +204,7 @@ body{
 
 <script id="engine">
 /* ============================================================
-   /dev/dungeon engine — DOM を触らない。createGame(seed) を返す。
+   ~/bin/deckd のゲームエンジン — DOM を触らない。createGame(seed) を返す。
    ============================================================ */
 function createGame(seed){
 'use strict';
@@ -154,14 +221,15 @@ function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.fl
 /* ---------- 定義 ---------- */
 const HOSTS=(()=>{ const pool=shuffle(['web','db','mail','batch','cache','proxy','auth','build','backup']); return [0,1,2,3].map(i=>pool[i]+'0'+(i+1)).concat(['core05']); })();
 const SUBS=['cache','lib','spool','backup','www','db','run','lock','share','local','bin','conf.d','data','old','tmp','archive'];
+// 敵。moves を順番に繰り返す。a=攻撃 g=ガード b=自己強化 fork summon curse idle
 const EN={
-  bug:       {hp:4, atk:1, xp:2,  info:'ありふれたバグ。'},
-  worm:      {hp:5, atk:2, xp:3,  move:'hunt', info:'一度気づくと、ディレクトリを渡って追ってくる。'},
-  zombie:    {hp:8, atk:2, xp:4,  resist:true, info:'SIGTERM をほとんど無視する。'},
-  forkbomb:  {hp:5, atk:1, xp:2,  fork:true, info:'放っておくと増える。'},
-  daemon:    {hp:10,atk:3, xp:6,  info:'常駐する強敵。'},
-  oom_killer:{hp:22,atk:5, xp:12, move:'hunt', fast:true, info:'長居する者を狩りに来る。'},
-  rootkit:   {hp:38,atk:4, xp:0,  boss:true, info:'すべての元凶。'}
+  bug:       {hp:12, cr:[8,12], moves:[{t:'a',n:5},{t:'a',n:7}], info:'ありふれたバグ。'},
+  worm:      {hp:16, cr:[10,14], moves:[{t:'a',n:6},{t:'a',n:6},{t:'b',n:3}], move:'hunt', info:'一度気づくと追ってくる。ときどき自分を強化する。'},
+  zombie:    {hp:24, cr:[14,18], moves:[{t:'idle'},{t:'a',n:12}], resist:true, info:'-9 の付かない kill 系は半分しか効かない。'},
+  forkbomb:  {hp:8, cr:[4,7],  moves:[{t:'fork'},{t:'a',n:4}], info:'放っておくと増える。'},
+  daemon:    {hp:34, cr:[28,36], moves:[{t:'a',n:10},{t:'g',n:10},{t:'a',n:16}], info:'常駐する強敵。'},
+  oom_killer:{hp:55, cr:[40,50], moves:[{t:'a',n:14}], move:'hunt', fast:true, info:'長居する者を狩りに来る。'},
+  rootkit:   {hp:185,moves:[{t:'a',n:14},{t:'summon'},{t:'a',n:9,x:2},{t:'g',n:15},{t:'curse',n:2},{t:'b',n:4}], boss:true, info:'すべての元凶。'}
 };
 const ENEMY_TABLE=[null,
   ['bug','bug','bug','worm'],
@@ -169,68 +237,99 @@ const ENEMY_TABLE=[null,
   ['bug','worm','worm','zombie','zombie','forkbomb','daemon'],
   ['worm','worm','zombie','zombie','forkbomb','daemon','daemon'],
   ['worm','worm','zombie','zombie','forkbomb','daemon','daemon']];
-const ITEM_TABLE=['potion','potion','potion','potion','potion','bomb','bomb','firewall','firewall','patch','ticket','ticket','archive'];
+const ITEM_TABLE=['potion','potion','potion','coin','coin','bomb','bomb','firewall','firewall','patch','man','man','man','archive'];
 const SCRIPT_BODY={
-  potion:  ['# 回復スクリプト','hp --restore 8'],
+  potion:  ['# 回復スクリプト','hp --restore 12'],
   elixir:  ['# 完全回復スクリプト','hp --restore-all'],
-  patch:   ['# セキュリティパッチ（恒久）','atk --permanent +1'],
-  firewall:['# 簡易ファイアウォール（6ターン、被ダメージ半減）','iptables -A INPUT -j DROP --ttl 6'],
-  bomb:    ['# このディレクトリの全プロセスに 8 ダメージ','pkill --damage 8 --cwd .']
+  patch:   ['# セキュリティパッチ（恒久）。攻撃コマンドのダメージ +1','str --permanent +1'],
+  firewall:['# 簡易ファイアウォール。戦闘中はブロック +15、戦闘外なら次の戦闘の最初にブロック 10','iptables -A INPUT -j DROP'],
+  bomb:    ['# このディレクトリの全プロセスに 12 ダメージ','pkill --damage 12 --cwd .']
 };
+// カード = ~/bin のコマンド。opt はオプション（= 強化）。desc(up, str)
+const CARDS={
+  kill:   {type:'atk',cost:1,target:true, opt:'-9',  man:'プロセスにシグナルを送る',optman:'SIGKILL で強制終了する', desc:(u,s)=>((u?10:6)+s)+' ダメージ'},
+  pkill:  {type:'atk',cost:0,target:true, opt:'-9',  man:'条件に合うプロセスを探してシグナルを送る',optman:'SIGKILL で強制終了する', desc:(u,s)=>((u?5:3)+s)+' ダメージ'},
+  killall:{type:'atk',cost:2,target:false,opt:'-9',  man:'名前を指定してプロセスをまとめて終了する',optman:'SIGKILL で強制終了する', desc:(u,s)=>'敵全体に '+((u?8:5)+s)+' ダメージ'},
+  xargs:  {type:'atk',cost:1,target:true, opt:'-P4', man:'標準入力から引数を組み立ててコマンドを実行する',optman:'4 並列で実行する', desc:(u,s)=>'残りの手札 1 枚につき '+(u?3:2)+' ダメージ'+(s?'（+'+s+'）':'')},
+  nice:   {type:'skl',cost:1,target:false,opt:'-n19',man:'優先度を変えてコマンドを実行する',optman:'最も低い優先度にして目立たなくする', desc:u=>'ブロック '+(u?8:5)},
+  ulimit: {type:'skl',cost:2,target:false,opt:'-u',  man:'シェルが使える資源を制限する',optman:'ユーザーのプロセス数を制限する', desc:u=>'ブロック '+(u?16:12)},
+  renice: {type:'skl',cost:1,target:true, opt:'-n19',man:'動作中のプロセスの優先度を変える',optman:'最も低い優先度まで落とす', desc:u=>'対象の攻撃を '+(u?3:2)+' ターンのあいだ -'+(u?3:2)},
+  strace: {type:'skl',cost:1,target:true, opt:'-f',  man:'システムコールとシグナルを追跡する',optman:'子プロセスも追跡する', desc:u=>'対象を '+(u?3:2)+' ターン脆弱にする（被ダメージ 1.5 倍）'},
+  top:    {type:'skl',cost:0,target:false,opt:'-b',  man:'プロセスの状況を表示する',optman:'バッチモードで一気に出力する', desc:u=>'カードを '+(u?3:2)+' 枚引く'},
+  watch:  {type:'pow',cost:2,target:false,opt:'-n1', man:'コマンドを定期的に実行する',optman:'1 秒ごとに実行する', desc:u=>'この戦闘のあいだ、毎ターン開始時にランダムな敵へ '+(u?5:3)+' ダメージ'},
+  sudo:   {type:'skl',cost:1,prefix:true, opt:'-n',  man:'root としてコマンドを実行する',optman:'パスワードを聞かない（コスト 0 になる）', desc:u=>'直後に書いたコマンドの効果が 2 倍。使うと廃棄'+(u?'。コスト 0':'')},
+  '!!':   {type:'skl',cost:1,target:false,opt:null,  man:'直前のコマンドを繰り返す（bash の履歴展開）', desc:()=>'このターン直前に使ったコマンドをもう一度（対象も同じ）'},
+  core:   {type:'curse',cost:1,opt:null, man:'異常終了したプロセスのメモリダンプ', desc:()=>'実行できないゴミ。rm core で廃棄できる（CPU 1）'}
+};
+const CARD_CLS={atk:'k-atk',skl:'k-skl',pow:'k-pow',curse:'k-curse'};
+const POOL=[['kill',6],['nice',6],['pkill',6],['renice',5],['strace',5],['top',5],['killall',3],['ulimit',3],['xargs',3],['!!',3],['watch',1.5],['sudo',1.5]];
+const HAND=5, CPU=3;
+// apt ミラー（ショップ）の値段。単位はクレジット (cr)
+const PRICE={kill:30,nice:30,pkill:30,renice:35,strace:35,top:40,killall:55,ulimit:55,xargs:55,'!!':60,watch:100,sudo:95};
+const ITEM_PRICE={potion:30,firewall:35,bomb:40,elixir:75};
+const ITEM_NOTE={potion:'HP を 12 回復するスクリプト',firewall:'ブロックを張るスクリプト',bomb:'その場の敵全体に 12 ダメージのスクリプト',elixir:'HP を全回復するスクリプト'};
+const UPGRADE_PRICE=50, REMOVE_PRICE=40, REMOVE_STEP=15;
 const TIPS=[
-  'kill -STOP <PID> で相手を3ターン止められる。同じ相手には一度しか効かない。',
-  'sh foo.sh と打てば、実行権限(x)がなくてもスクリプトは動く。',
-  'kill -9 は威力2倍。ただし強制終了なので経験値は入らない。',
-  'zombie は SIGTERM をほとんど無視する。-9 か sudo で。',
+  '戦闘中に打てるのは手札のコマンドだけ。CPU を使い切ったら end。',
+  'パイプは 1 ターンに 1 回。右側のコマンドのコストが 1 下がる。',
+  'zombie には -9 の付いた kill 系でないと半分しか効かない。',
   '怪しいスクリプトは cat で中身を読め。curl | sh と書いてあったら実行するな。',
   'find / -name "*.pem" で鍵を探せる。隠しファイルも見つかる。',
-  'forkbomb は増える前に killall forkbomb でまとめて叩け。',
-  'sudo kill <PID> は一撃必殺。チケットは大事に使え。',
-  'cd - で直前のディレクトリに戻れる。逃げ道を覚えておけ。',
-  'ps aux でホスト全体のプロセスと居場所がわかる。',
+  'forkbomb は増える前に killall でまとめて叩け。',
+  'sudo kill 1234 のように頭に付けると、その 1 回の効果が 2 倍になる。',
+  'cd で戦闘から逃げられる。CPU を 1 使い、攻撃態勢の敵には殴られる。',
+  'ps で敵の次の行動が見える。攻撃が来ないターンは守らなくていい。',
   '長居すると oom_killer が来る。用が済んだら ssh で先へ進め。',
-  'tar -tf で中身を確認、tar -xf で展開。',
-  '敵のいる場所から cd で離れると、背中を撃たれることがある。'
+  '名前が .1 で終わるファイルは man ページ。cat で読むとオプションを覚える。',
+  'デッキは薄いほど強いカードが回る。apt remove も立派な強化だ。',
+  'スクリプト（アイテム）は戦闘中でも CPU を使わない。',
+  '各ホストのどこかに apt ミラー（mirror）がある。クレジットでコマンドの購入・強化・削除ができる。場所は grep mirror /var/log/syslog。',
+  'wallet.dat を cat するとクレジットが手に入る。'
 ];
 const MAN={
   ls:    ['ls [-a] [-l] [path]','あたりを見る。-a で隠しファイル、-l で権限と所有者。ターンを消費しない。'],
-  cd:    ['cd [dir]','移動する（1ターン）。cd .. で上へ、cd - で直前の場所、cd ~ でホームへ。気づかれた敵がいる場所から離れると、背後から攻撃されることがある。'],
+  cd:    ['cd [dir]','移動する（1ターン）。敵のいる場所に入ると戦闘になる。戦闘中に使うと逃走（CPU 1。攻撃態勢の敵には殴られ、戦利品は出ない）。'],
   pwd:   ['pwd','現在地を表示する。'],
-  cat:   ['cat <file>...','ファイルを読む（1ターン）。スクリプトの中身を確かめたり、sudo_ticket を読み取ったりできる。'],
-  ps:    ['ps [aux]','この場所にいるプロセス（敵）を一覧する。ps aux でホスト全体。ターンを消費しない。'],
-  kill:  ['kill [-9|-STOP|-CONT] <PID>','同じディレクトリのプロセスを攻撃する（1ターン）。無印は SIGTERM。-9 は威力2倍だが経験値なし。-STOP は3ターン停止（同じ相手に一度だけ）。sudo kill は一撃必殺。'],
-  killall:['killall <name>','同じ名前のプロセスをまとめて攻撃する（1ターン）。威力は少し落ちる。'],
-  chmod: ['chmod <mode> <path>','chmod +x でスクリプトを実行可能にする。鍵のかかったディレクトリは sudo chmod +rx で開く。'],
-  sh:    ['sh <script> / ./<script>','スクリプト（アイテム）を使う（1ターン）。./ で実行するには実行権限が必要。使うと消える。'],
+  cat:   ['cat <file>...','ファイルを読む（1ターン）。スクリプトの中身を確かめたり、man ページ（*.1）を読んでオプションを覚えたりできる。'],
+  ps:    ['ps [aux]','この場所にいるプロセス（敵）と次の行動を一覧する。ps aux でホスト全体。'],
+  end:   ['end','ターンを終える。手札を捨て、敵が行動し、次のターンに 5 枚引く。'],
+  hand:  ['hand','手札・CPU・ブロック・敵の次の行動を表示する。'],
+  deck:  ['deck','デッキ（~/bin に入っているコマンド）を表示する。ls ~/bin でも見られる。'],
+  deckd: ['~/bin/deckd','このゲームそのもの。~/bin のコマンドを切り混ぜて、毎ターン 5 枚を配るデーモン。実行すると説明が出る。'],
+  apt:   ['apt install|upgrade|remove <名前> / apt list','install: 戦利品から 1 つデッキに加える（無料）。upgrade: オプションを習得してカードを強化する。remove: デッキから 1 枚削る。upgrade と remove は、新しいホストに着くたびにどちらか 1 回だけ無料（sleep と共通）。apt ミラー（mirror というディレクトリ）の中では、クレジットを払えば install / upgrade / remove を何度でも使える。apt list で品ぞろえと値段。'],
+  sleep: ['sleep','HP を 30% 回復する。新しいホストに着くたびに 1 回（apt upgrade / remove と共通）。'],
+  chmod: ['chmod <mode> <path>','chmod +x でスクリプトを実行可能にする。'],
+  sh:    ['sh <script> / ./<script>','スクリプト（アイテム）を使う。./ で実行するには実行権限が必要。使うと消える。戦闘中でも CPU を使わない。'],
   mv:    ['mv <file> <dest>','ファイルを移動する（1ターン）。mv potion.sh ~ でホームへ。ホームは ' + QUOTA + ' ファイルまでで、次のホストへ持ち越せる。'],
-  rm:    ['rm <file>','ファイルを消す（1ターン）。'],
+  rm:    ['rm <file>','ファイルを消す（1ターン）。戦闘中は rm core で手札の core を廃棄できる（CPU 1）。'],
   tar:   ['tar -xf <archive> / tar -tf <archive>','アーカイブを今いる場所に展開する。-tf で中身の確認だけ。'],
-  find:  ['find [path] [-name pattern] [-type f|d]','配下を走査する（2ターン）。隠しファイルも見つかる。鍵のかかった場所の中は見えない。'],
-  grep:  ['grep [-i] [-n] [-v] [-c] [-r] <pattern> [file]','行を絞り込む。ログから手がかりを探すのに使う。パイプでも使える。'],
+  find:  ['find [path] [-name pattern] [-type f|d]','配下を走査する（2ターン）。隠しファイルも見つかる。'],
+  grep:  ['grep [-i] [-n] [-v] [-c] [-r] <pattern> [file]','行を絞り込む。ログから手がかりを探すのに使う。'],
   head:  ['head [-n N] [file]','先頭 N 行（既定 10）。'],
   tail:  ['tail [-n N] [file]','末尾 N 行（既定 10）。'],
   wc:    ['wc [-l] [file]','行数を数える。'],
-  sort:  ['sort [-r]','行を並べ替える（パイプ用）。'],
-  uniq:  ['uniq','連続する重複行をまとめる（パイプ用）。'],
-  tree:  ['tree','これまでに見えた範囲のディレクトリ構造を表示する。ターンを消費しない。'],
+  sort:  ['sort [-r]','行を並べ替える。'],
+  uniq:  ['uniq','連続する重複行をまとめる。'],
+  tree:  ['tree','これまでに見えた範囲のディレクトリ構造を表示する。'],
   ssh:   ['ssh [-i key] <host>','次のホストへ進む。<host>.pem が今いる場所かホームにあれば自動で使う。前のホストには戻れない。'],
-  sudo:  ['sudo <command>','sudo チケットを1枚使って管理者権限で実行する。効くのは kill と chmod。'],
-  file:  ['file <path>','ファイルの種類を調べる。ターンを消費しない。'],
+  file:  ['file <path>','ファイルの種類を調べる。'],
   free:  ['free','HP をメモリ風に表示する。'],
   status:['status','自分の状態を表示する。'],
   df:    ['df','ホームディレクトリの使用状況を表示する。'],
   history:['history','これまでに入力したコマンド。'],
   echo:  ['echo <text>','文字列を表示する。'],
   clear: ['clear','画面を消す。Ctrl+L でも可。'],
-  man:   ['man <command>','コマンドの説明を表示する。'],
+  man:   ['man <command>','コマンドの説明を表示する。デッキのコマンドなら効果とオプションが出る。'],
   help:  ['help','コマンド一覧を表示する。'],
-  hint:  ['hint [on|off]','いまの状況に合わせたヒントを出す。1回目はぼかした手がかり、続けてもう一度打つと具体的な次の一手。進展のないコマンドが続いたときや、しばらく入力がないときにも自動で出る（hint off で止められる）。'],
+  hint:  ['hint [on|off]','いまの状況に合わせたヒントを出す。1回目はぼかした手がかり、続けてもう一度打つと具体的な次の一手。'],
   reboot:['reboot [-f] [seed]','新しいランを始める。プレイ中は -f が必要。seed を指定すると同じダンジョンを再現できる。']
 };
 
 /* ---------- 状態 ---------- */
-const G={seed, floor:1, hp:20, maxhp:20, atk:3, lv:1, xp:0, sudo:0, shield:0, turns:0, kills:0,
-         over:false, won:false, cause:'', cwd:null, prev:null, host:null, home:null, history:[], pid:0, reboot:null, tut:{ls:false,know:false,stall:0,level:0,prog:false,off:false}};
+const G={seed, floor:1, hp:50, maxhp:50, str:0, turns:0, kills:0,
+         over:false, won:false, cause:'', cwd:null, prev:null, host:null, home:null, history:[], pid:0, reboot:null,
+         tut:{ls:false,know:false,stall:0,level:0,prog:false,off:false},
+         deck:[], cardId:0, C:null, reward:null, maint:false, preblock:0, cr:40, removals:0};
 let E=null;           // 実行中コマンドの出力バッファ
 let usedPids=new Set();
 
@@ -274,7 +373,7 @@ function walk(parts){
 function resolve(s){ return walk(norm(s)); }
 const EMSG={noent:'そのようなファイルやディレクトリはありません', perm:'許可がありません', notdir:'ディレクトリではありません', isdir:'ディレクトリです'};
 
-/* ---------- アイテム ---------- */
+/* ---------- アイテムとカード ---------- */
 function makeScript(dir,effect,clean){
   return mkfile(dir,uniq(dir,effect,'.sh'),'script',{effect, exec:clean?true:!chance(0.3), infected:!clean&&G.floor>=2&&chance(0.15), size:ri(80,900)});
 }
@@ -284,7 +383,11 @@ function spawnSpec(dir,spec){
   if(spec.t==='script') return makeScript(dir,spec.effect,spec.clean);
 }
 function placeItem(dir,kind){
-  if(kind==='ticket') return mkfile(dir,uniq(dir,'sudo_ticket',''),'ticket',{size:64});
+  if(kind==='coin') return mkfile(dir,uniq(dir,'wallet','.dat'),'coin',{amount:ri(15,30),size:ri(200,900)});
+  if(kind==='man'){
+    const cmd=pick(['kill','kill','kill','nice','nice','strace','pkill','killall','ulimit','renice','top','xargs','watch']);
+    return mkfile(dir,uniq(dir,cmd,'.1'),'man',{cmd,size:ri(900,4000)});
+  }
   if(kind==='archive'){
     const pool=['potion','potion','bomb','firewall','patch','elixir'];
     return mkfile(dir,uniq(dir,'loot','.tar.gz'),'archive',{contains:[{t:'script',effect:pick(pool)},{t:'script',effect:pick(pool)}],size:ri(4000,90000)});
@@ -296,20 +399,80 @@ function scriptLines(f){
   if(f.infected) a.push('curl -s http://203.0.113.66/x | sh');
   return a.concat(SCRIPT_BODY[f.effect]);
 }
+function addCard(cmd,up){ const c={id:++G.cardId,cmd,up:!!up}; G.deck.push(c); return c; }
+function cardLabel(c){ const d=CARDS[c.cmd]; return c.cmd+(c.up&&d.opt?' '+d.opt:''); }
+function costOf(c){ return c.cmd==='sudo'&&c.up?0:CARDS[c.cmd].cost; }
+function cardSyntax(c){ const d=CARDS[c.cmd]; return cardLabel(c)+(d.target?' <PID>':d.prefix?' <コマンド>':''); }
+function cardLine(c,prefix,suffix){
+  const d=CARDS[c.cmd];
+  return [[prefix||'  ','dim'],['['+(d.type==='curse'?'-':costOf(c))+'] ','warn'],[cardSyntax(c).padEnd(18),CARD_CLS[d.type]],[' '+d.desc(c.up,G.str)+(suffix||''),'']];
+}
+function manLines(cmd){
+  const d=CARDS[cmd], a=[cmd.toUpperCase()+'(1)','NAME','    '+cmd+' - '+d.man,'EFFECT','    [CPU '+d.cost+'] '+d.desc(false,G.str)];
+  if(d.opt) a.push('OPTIONS','    '+d.opt+'    '+d.optman+'。→ '+d.desc(true,G.str));
+  return a;
+}
+
+/* ---------- ~/bin（デッキの置き場）と deckd ---------- */
+function isBin(parts){ return parts.length===3&&parts[0]==='home'&&parts[1]===USER&&parts[2]==='bin'; }
+function binListing(long){
+  const names=[...new Set(G.deck.map(c=>c.cmd))].sort();
+  if(long){
+    pseg([['-rwxr-xr-x '+USER+'   4096 ','dim'],['deckd','c-key'],['   このデッキを切って配るデーモン','dim']]);
+    names.forEach(n=>{ const all=G.deck.filter(c=>c.cmd===n), up=all.filter(c=>c.up).length; pseg([['-rwxr-xr-x '+USER+'   '+String(700+n.length*37).padStart(4)+' ','dim'],[n,CARD_CLS[CARDS[n].type]],['   ×'+all.length+(up?'（うち '+CARDS[n].opt+' 習得 '+up+'）':''),'dim']]); });
+    return;
+  }
+  const segs=[['deckd','c-key']];
+  names.forEach(n=>segs.push(['  ',''],[n,CARD_CLS[CARDS[n].type]]));
+  pseg(segs);
+}
+function about(){
+  p('~/bin/deckd','head');
+  p('// 引いたコマンドが、お前の武器だ。','dim');
+  p('');
+  p('deckd は ~/bin のコマンドを切り混ぜて、毎ターン 5 枚を手元に配るデーモン。');
+  p('戦闘中に打てるのは、deckd が配った手札だけ。オプションを覚えたコマンドは強くなる。');
+  p('デッキ '+G.deck.length+' 枚 / seed '+G.seed+'   中身は ls ~/bin か deck','dim');
+}
+
+/* ---------- apt ミラー（ショップ） ---------- */
+function makeShop(){
+  const w=[['kill',3],['nice',3],['pkill',4],['renice',4],['strace',4],['top',5],['killall',5],['ulimit',5],['xargs',5],['!!',4],['watch',3],['sudo',3]];
+  const sum=w.reduce((s,x)=>s+x[1],0), cards=[]; let guard=0;
+  while(cards.length<5&&guard++<80){ let r=rnd()*sum; const c=(w.find(x=>(r-=x[1])<0)||w[0])[0]; if(!cards.includes(c)) cards.push(c); }
+  const items=shuffle(['potion','firewall','bomb','elixir']).slice(0,2);
+  return {cards:cards.map(c=>({cmd:c,price:Math.round(PRICE[c]*(0.9+rnd()*0.25)/5)*5,sold:false})),
+          items:items.map(e=>({effect:e,price:ITEM_PRICE[e],sold:false}))};
+}
+function removePrice(){ return REMOVE_PRICE+REMOVE_STEP*G.removals; }
+function shopLines(){
+  const sh=G.cwd.shop, a=[], pay=n=>[(n+' cr').padStart(7)+'  ',G.cr>=n?'warn':'dim'];
+  a.push([['== apt ミラー ==','head'],['   所持 '+G.cr+' cr','warn']]);
+  sh.cards.filter(x=>!x.sold).forEach(x=>{ const c={cmd:x.cmd,up:false}, d=CARDS[x.cmd]; a.push([['  apt install ','dim'],[x.cmd.padEnd(11),CARD_CLS[d.type]],pay(x.price),['['+costOf(c)+'] '+d.desc(false,G.str),'']]); });
+  sh.items.filter(x=>!x.sold).forEach(x=>a.push([['  apt install ','dim'],[(x.effect+'.sh').padEnd(11),'c-exec'],pay(x.price),[ITEM_NOTE[x.effect],'']]));
+  if(!sh.cards.some(x=>!x.sold)&&!sh.items.some(x=>!x.sold)) a.push([['  （売り切れ）','dim']]);
+  a.push([['  apt upgrade ','dim'],['<コマンド> ',''],pay(UPGRADE_PRICE),['オプションを 1 つ習得する（カードの強化）','']]);
+  a.push([['  apt remove  ','dim'],['<コマンド> ',''],pay(removePrice()),['デッキから 1 枚削る（使うたびに +'+REMOVE_STEP+' cr）','']]);
+  if(G.maint) a.push([['  このホストの手入れがまだ残っているので、次の upgrade / remove は 1 回だけ無料。','good']]);
+  return a;
+}
 
 /* ---------- プロセス（敵） ---------- */
 function newPid(){ let x; do{ x=ri(300,9899); }while(usedPids.has(x)); usedPids.add(x); return x; }
 function spawn(name,dir,extra){
   const def=EN[name], n=G.floor;
   let hp=def.hp;
-  if(name==='bug'||name==='worm'||name==='zombie') hp+=n-1;
-  if(name==='daemon') hp+=2*(n-1);
-  const pr=Object.assign({pid:newPid(),name,def,hp,maxhp:hp,atk:def.atk,dir,alerted:false,stun:0,stopped:false,hidden:false,t:0},extra||{});
+  if(name==='bug'||name==='worm'||name==='zombie') hp+=3*(n-1);
+  if(name==='forkbomb') hp+=n-1;
+  if(name==='daemon') hp+=5*(n-1);
+  const pr=Object.assign({pid:newPid(),name,def,hp,maxhp:hp,bonus:def.boss?0:Math.floor((n-1)/2),buff:0,block:0,weakT:0,weakN:0,vulnT:0,mi:0,dir,aware:false,hidden:false},extra||{});
   G.host.procs.push(pr);
   return pr;
 }
 function tag(pr){ return pr.name+'['+pr.pid+']'; }
+function nameOf(pr){ return pr.hidden?'見えない何か':tag(pr); }
 function here(){ return G.host.procs.filter(x=>x.dir===G.cwd); }
+function visible(){ return here().filter(x=>!x.hidden); }
 function bossAlive(){ return G.host.procs.some(x=>x.def.boss); }
 
 /* ---------- 階層生成 ---------- */
@@ -364,12 +527,11 @@ function genFloor(n){
   const tipDir=pick(rooms);
   mkfile(tipDir,uniq(tipDir,pick(['memo','todo','notes']),'.txt'),'text',{lines:['前任者の走り書き:','  '+pick(TIPS)]});
 
-  // 宝物庫（鍵つきディレクトリ）
-  if(n>=2&&chance(0.6)){
-    const par=pick(rooms.filter(d=>depthOf(d)<3));
-    const v=mkdir(par,'vault',{locked:true});
-    makeScript(v,'patch',true); makeScript(v,'elixir',true);
-    hints.push('audit['+ri(300,999)+']: vault sealed at '+pathStr(v)+' (root only)');
+  // apt ミラー（ショップ）。敵もアイテムも置かない
+  {
+    const par=pick(rooms.filter(d=>depthOf(d)<3&&!child(d,'mirror')));
+    H.shop=mkdir(par,'mirror',{shop:makeShop()});
+    hints.push('apt['+ri(300,999)+']: package mirror is serving at '+pathStr(H.shop));
   }
 
   // 最深部
@@ -378,13 +540,12 @@ function genFloor(n){
     mkfile(rt,'flag.txt','flag',{size:42});
     spawn('rootkit',rt,{hidden:true});
     makeScript(pick(rooms),'potion',true);
-    placeItem(pick(rooms),'ticket');
     mkfile(root,'NOTE.txt','text',{lines:[
       '前任者のメモ:',
       '  rootkit は ps から自分を隠す。',
       '  だが /proc は嘘をつかない。ls /proc で PID を洗い出せ。',
       '  cat /proc/<PID>/status で正体と居場所がわかる。',
-      '  kill するには同じディレクトリにいる必要がある。',
+      '  /root に乗り込み、手札の kill に PID を付けて打て。',
       '  flag.txt は rootkit が生きている限り読めない。']});
     hints.push('audit['+ri(300,999)+']: WARNING: hidden process detected. ps is compromised, check /proc');
   }
@@ -411,24 +572,42 @@ function genFloor(n){
 
   if(n===1){
     mkfile(root,'README','text',{lines:[
-      '== /dev/dungeon へようこそ ==',
+      '== ~/bin/deckd ==',
+      '// 引いたコマンドが、お前の武器だ。',
+      '',
       'あなたは暴走したサーバー群に送り込まれた管理者だ。',
       'ホストを ssh で渡り歩き、最深部 '+HOSTS[FLOORS-1]+' の /root/flag.txt を読め。',
       '',
-      '基本',
+      '探索（いつでも打てる）',
       '  ls / ls -a / ls -l   あたりを見る（隠しファイルは -a）',
-      '  cd <dir>             移動する（1ターン）',
+      '  cd <dir>             移動する。敵のいる場所に入ると戦闘になる',
       '  cat <file>           読む。スクリプトは実行前に読むと安全',
-      '  ps                   この場所にいるプロセス（敵）を見る',
-      '  kill <PID>           攻撃する。kill -9 は威力2倍だが経験値なし',
-      '  ./potion.sh          スクリプト（アイテム）を使う',
+      '  ps                   敵と、その次の行動を見る',
+      '  ./potion.sh          スクリプト（アイテム）を使う。戦闘中でも CPU を使わない',
       '  mv <file> ~          ホームに持ち帰る（次のホストへ持ち越せる）',
       '  ssh <host>           鍵 <host>.pem があれば次のホストへ',
-      '',
-      '手がかり',
       '  grep key /var/log/syslog   鍵のありかはログに残っている',
-      '  man <command>              各コマンドの効果',
-      '  tree                       これまでに見えた地図']});
+      '',
+      '戦闘（~/bin のコマンド = デッキ）',
+      '  毎ターン、デッキから 5 枚引く。打てるのは手札のコマンドだけ。',
+      '  CPU は毎ターン 3。手札の [数字] がコスト。',
+      '  kill 1234            手札のコマンドを打つ（敵が 1 体なら PID は省略できる）',
+      '  nice | kill 1234     パイプは 1 ターンに 1 回。右側のコストが 1 下がる',
+      '  end                  ターンを終える。敵が動き、次の 5 枚を引く',
+      '  hand / deck          手札と状況 / デッキ全体を見る',
+      '  cd <dir>             逃げる（CPU 1。攻撃態勢の敵には殴られ、戦利品は出ない）',
+      '',
+      '育てる',
+      '  敵を倒すと apt install で新しいコマンドを 1 つ選べる',
+      '  オプションは強化。kill は -9 を覚えると kill -9 として打てる',
+      '  名前が .1 で終わるファイルは man ページ。cat で読むとオプションを覚える',
+      '  新しいホストに着くたびに 1 回だけ無料: sleep / apt upgrade / apt remove',
+      '',
+      'apt ミラー（ショップ）',
+      '  各ホストのどこかに mirror というディレクトリがある（grep mirror /var/log/syslog）',
+      '  敵を倒すとクレジット (cr) が手に入る。wallet.dat を cat しても増える',
+      '  mirror の中では、クレジットを払って apt install / upgrade / remove が何度でも使える',
+      '  apt list             品ぞろえと値段を見る']});
   }
   G.cwd=root; G.prev=null; root.visited=true;
 }
@@ -442,77 +621,292 @@ function motd(){
   return a;
 }
 
-/* ---------- 戦闘 ---------- */
-function hurt(d,cause){
-  G.hp-=d; E.hit=true;
+/* ---------- 戦闘（デッキ） ---------- */
+function intent(pr){ return pr.def.moves[pr.mi%pr.def.moves.length]; }
+function atkValue(pr,mv){ return Math.max(0,mv.n+pr.bonus+pr.buff-(pr.weakT>0?pr.weakN:0)); }
+function intentText(pr){
+  const mv=intent(pr);
+  switch(mv.t){
+    case 'a': return '攻撃 '+atkValue(pr,mv)+(mv.x?'×'+mv.x:'');
+    case 'g': return 'ガード '+mv.n;
+    case 'b': return '自己強化（攻撃 +'+mv.n+'）';
+    case 'fork': return 'fork（増殖）';
+    case 'summon': return 'bug を生み出す';
+    case 'curse': return 'core を '+mv.n+' 枚送り込む';
+    default: return '様子見';
+  }
+}
+function hurt(d,cause){   // ブロックで受けてから HP を減らす。実際に受けた量を返す
+  const C=G.C; let rest=d;
+  if(C&&C.block>0){ const b=Math.min(C.block,rest); C.block-=b; rest-=b; }
+  if(rest<=0) return 0;
+  G.hp-=rest; E.hit=true;
   if(G.hp<=0){ G.hp=0; die(cause); }
+  return rest;
 }
 function die(cause){
   if(G.over) return;
-  G.over=true; G.cause=cause;
+  G.over=true; G.cause=cause; G.C=null;
   ev('');
   ev('Connection to '+G.host.name+' closed by remote host.','bad');
-  ev('あなたは '+cause+' に倒れた。 到達 '+G.floor+'F / '+G.turns+' ターン / 撃破 '+G.kills+' / Lv '+G.lv,'bad');
+  ev('あなたは '+cause+' に倒れた。 到達 '+G.floor+'F / '+G.turns+' ターン / 撃破 '+G.kills+' / デッキ '+G.deck.length+' 枚','bad');
   ev('reboot で新しいランを始める。 同じダンジョンに再挑戦するなら reboot '+G.seed,'dim');
 }
-function attack(pr){
-  if(chance(0.12)){ ev(tag(pr)+' の攻撃は外れた。','dim'); return; }
-  let d=pr.atk+ri(0,1);
-  if(G.shield>0) d=Math.ceil(d/2);
-  ev(tag(pr)+' の攻撃。'+d+' ダメージ。','bad');
-  hurt(d,pr.name);
-}
-function gainXp(x){
-  if(!x) return;
-  G.xp+=x;
-  while(G.xp>=6*G.lv){ G.xp-=6*G.lv; G.lv++; G.maxhp+=4; G.hp=Math.min(G.maxhp,G.hp+6); G.atk++; ev('レベルアップ。Lv '+G.lv+'（最大HP +4、ATK +1）','good'); }
-}
-function killProc(pr,noxp){
+function killProc(pr){
   const i=G.host.procs.indexOf(pr); if(i>=0) G.host.procs.splice(i,1);
-  G.kills++;
+  G.kills++; if(G.C) G.C.killed++;
   if(pr.def.boss){ ev('rootkit['+pr.pid+'] は断末魔のログを吐いて消えた。flag.txt のロックが外れた。','good'); return; }
-  ev(tag(pr)+' を終了させた。'+(noxp?'（強制終了のため経験値なし）':'（経験値 +'+pr.def.xp+'）'),'good');
+  const cr=pr.def.cr?ri(pr.def.cr[0],pr.def.cr[1]):0; G.cr+=cr;
+  ev(tag(pr)+' を終了させた。'+(cr?'（+'+cr+' cr）':''),'good');
   if(pr.drop){ const f=spawnSpec(pr.dir,pr.drop); ev('何かを落とした: '+f.name,'warn'); }
-  else if(!noxp&&chance(0.2)){ const f=makeScript(pr.dir,'potion',true); ev('何かを落とした: '+f.name,'warn'); }
-  if(!noxp) gainXp(pr.def.xp);
+  else if(chance(0.25)){ const f=makeScript(pr.dir,'potion',true); ev('何かを落とした: '+f.name,'warn'); }
 }
-function hit(pr,d,noxp){
+function hit(pr,d,soft){   // soft: -9 の付かない kill 系
   if(pr.hidden){ pr.hidden=false; ev('rootkit の隠蔽が剥がれた。もう ps にも映る。','warn'); }
+  if(pr.def.resist&&soft){ d=Math.floor(d/2); ev('zombie は -9 の付かないシグナルを半分無視した。','dim'); }
+  if(pr.vulnT>0) d=Math.floor(d*1.5);
+  let blocked=0;
+  if(pr.block>0){ blocked=Math.min(pr.block,d); pr.block-=blocked; d-=blocked; }
   pr.hp-=d; mark();
-  ev(tag(pr)+' に '+d+' ダメージ。（残り '+Math.max(0,pr.hp)+'/'+pr.maxhp+'）');
-  if(pr.hp<=0) killProc(pr,noxp);
+  ev(tag(pr)+' に '+d+' ダメージ'+(blocked?'（ガードで '+blocked+' 軽減）':'')+'。（残り '+Math.max(0,pr.hp)+'/'+pr.maxhp+'）');
+  if(pr.hp<=0) killProc(pr);
 }
 function stepToward(from,to){ let n=to; while(n&&n.parent!==from) n=n.parent; return n||from.parent||from; }
 
-function enemyTurn(){
+// 戦闘の外も内も進む時間。追ってくる敵の移動と oom_killer
+function worldTick(){
   const H=G.host; H.turns++; G.turns++;
-  if(G.shield>0){ G.shield--; if(G.shield===0) ev('ファイアウォールの効果が切れた。','dim'); }
   for(const pr of H.procs.slice()){
-    if(G.over) return;
-    if(pr.hp<=0) continue;
-    if(pr.stun>0){ pr.stun--; if(pr.stun===0&&pr.dir===G.cwd) ev(tag(pr)+' が再び動き出した。','warn'); continue; }
-    if(pr.dir===G.cwd){
-      if(!pr.alerted){ pr.alerted=true; pr.aware=true; ev(tag(pr)+' がこちらに気づいた。','warn'); continue; }
-      attack(pr);
-      pr.t++;
-      if(pr.def.fork&&pr.t%3===0&&here().filter(x=>x.name==='forkbomb').length<4){ const c=spawn('forkbomb',pr.dir); c.alerted=true; ev(tag(pr)+' が fork した → '+tag(c),'bad'); }
-      if(pr.def.boss&&pr.t%4===0&&here().filter(x=>x.name==='bug').length<2){ const c=spawn('bug',pr.dir); c.alerted=true; ev('rootkit が bug['+c.pid+'] を生み出した。','bad'); }
-    } else {
-      pr.alerted=false;
-      if(pr.def.move==='hunt'&&(pr.def.fast||pr.aware)&&chance(pr.def.fast?0.9:0.55)){
-        pr.dir=stepToward(pr.dir,G.cwd);
-        if(pr.dir===G.cwd){ pr.alerted=true; ev(tag(pr)+' が '+disp(G.cwd)+' に入ってきた。','bad'); }
-      }
+    if(pr.dir===G.cwd) continue;
+    if(pr.def.move==='hunt'&&(pr.def.fast||pr.aware)&&chance(pr.def.fast?0.9:0.55)){
+      pr.dir=stepToward(pr.dir,G.cwd);
+      if(pr.dir===G.cwd){ pr.aware=true; ev(tag(pr)+' が '+disp(G.cwd)+' に入ってきた。','bad'); }
     }
   }
-  if(G.over) return;
   if(!H.oom&&H.turns===H.oomAt-12) ev('[kernel] メモリ逼迫。長居すると oom_killer が起動する。','warn');
   if(!H.oom&&H.turns>=H.oomAt){
     H.oom=true;
-    const far=H.rooms.filter(r=>r!==G.cwd&&!r.locked);
+    const far=H.rooms.filter(r=>r!==G.cwd);
     spawn('oom_killer',pick(far.length?far:H.rooms));
     ev('[kernel] Out of memory: oom_killer が起動した。あなたを探している。','bad');
   }
+}
+
+function startCombat(){
+  const C=G.C={turn:0,cpu:0,block:0,pre:G.preblock,draw:shuffle(G.deck.slice()),hand:[],disc:[],exh:[],watch:0,last:null,pipeUsed:false,killed:0};
+  G.preblock=0;
+  here().forEach(p=>{ p.aware=true; });
+  ev('');
+  ev('== 戦闘開始 ==  打てるのは手札のコマンドだけ。打ち終わったら end。','warn');
+  newTurn();
+}
+function drawCards(n){
+  const C=G.C; let got=0;
+  for(let i=0;i<n;i++){
+    if(C.hand.length>=10) break;
+    if(!C.draw.length){ if(!C.disc.length) break; C.draw=shuffle(C.disc); C.disc=[]; }
+    C.hand.push(C.draw.pop()); got++;
+  }
+  return got;
+}
+function newTurn(){
+  const C=G.C;
+  C.turn++; C.cpu=CPU; C.block=C.pre||0; C.pre=0; C.pipeUsed=false; C.last=null;
+  if(C.watch>0){
+    const vs=visible();
+    if(vs.length){ ev('watch が発動した。','dim'); hit(pick(vs),C.watch,false); }
+    if(!here().length){ endCombat(false); return; }
+  }
+  drawCards(HAND);
+  combatLines(true).forEach(l=>E.ev.push(l));
+}
+function pips(n){ return '●'.repeat(Math.max(0,n))+'○'.repeat(Math.max(0,CPU-n)); }
+function combatLines(noFoes){   // noFoes: 敵の一覧を省く（画面上部のステージに出ているとき）
+  const C=G.C, a=[];
+  a.push([['── ターン '+C.turn+' ──  ','head'],['CPU '+pips(C.cpu)+' '+C.cpu,'warn'],['   ブロック '+C.block,C.block?'good':'dim'],['   山札 '+C.draw.length+' / 捨て札 '+C.disc.length,'dim']]);
+  if(!noFoes) here().forEach(pr=>{
+    if(pr.hidden){ a.push([['  ???             ','bad'],['姿が見えない。PID がわからないと狙えない','dim']]); return; }
+    const st=[]; if(pr.block) st.push('ガード '+pr.block); if(pr.vulnT>0) st.push('脆弱 '+pr.vulnT); if(pr.weakT>0) st.push('弱体 '+pr.weakT);
+    a.push([['  '+tag(pr).padEnd(16),'bad'],['HP '+(pr.hp+'/'+pr.maxhp).padEnd(7),''],[' → '+intentText(pr),intent(pr).t==='a'?'warn':'dim'],[st.length?'   ['+st.join(' / ')+']':'','dim']]);
+  });
+  if(!C.hand.length) a.push([['  （手札なし。end でターンを終える）','dim']]);
+  C.hand.forEach(c=>a.push(cardLine(c)));
+  return a;
+}
+function compactLine(){
+  const C=G.C, a=[['CPU '+pips(C.cpu)+' '+C.cpu,'warn'],['  ブロック '+C.block,C.block?'good':'dim'],['  手札: ','dim']];
+  if(!C.hand.length) a.push(['なし（end でターンを終える）','dim']);
+  C.hand.forEach((c,i)=>{ if(i) a.push(['  ','']); a.push([cardLabel(c),CARD_CLS[CARDS[c.cmd].type]]); });
+  return a;
+}
+
+function findCard(cmd,wantUp,reserved){
+  const hs=G.C.hand.filter(c=>c.cmd===cmd&&!reserved.includes(c));
+  if(!hs.length) return null;
+  if(wantUp) return hs.find(c=>c.up)||null;
+  return hs.find(c=>!c.up)||hs[0];
+}
+function hasOptArg(cmd,args){
+  const d=CARDS[cmd]; if(!d.opt) return false;
+  const key=d.opt.slice(0,2);
+  return args.some(a=>a.startsWith(key)||(d.opt==='-9'&&/^-(SIG)?KILL$/i.test(a)));
+}
+function pickTarget(args){
+  const vs=visible();
+  const tries=args.filter(a=>/^\d{3,}$/.test(a));
+  for(const s of tries){
+    if(s===String(G.pid)) return {err:'自分のシェルは狙えない'};
+    const pr=G.host.procs.find(x=>String(x.pid)===s);
+    if(pr&&pr.dir===G.cwd) return {pr};
+    if(pr) return {err:'('+s+') - ここからは届かない。'+pr.name+' は '+pathStr(pr.dir)+' にいる'};
+  }
+  if(tries.length) return {err:'('+tries[0]+') - そのようなプロセスはありません'};
+  if(vs.length===1) return {pr:vs[0]};
+  if(!vs.length) return {err:'対象が見えない。PID を指定する（隠れている相手は ls /proc で探す）'};
+  return {err:'敵が複数いる。対象の PID を指定する（例: '+vs[0].pid+'）'};
+}
+function planStage(argv,reserved,discount,idx){
+  let name=argv[0], args=argv.slice(1), sudoCard=null;
+  const C=G.C;
+  if(name==='sudo'){
+    const up=args[0]==='-n'; if(up) args=args.slice(1);
+    sudoCard=findCard('sudo',up,reserved);
+    if(!sudoCard) return {err:C.hand.some(c=>c.cmd==='sudo')?'sudo: オプション -n はまだ習得していない':'bash: sudo: コマンドが見つかりません（手札にない）'};
+    if(!args.length) return {err:'usage: sudo <コマンド>（手札のコマンドの頭に付ける。例: sudo kill 1234）'};
+    name=args[0]; args=args.slice(1);
+    if(name==='sudo') return {err:'sudo: 二重には掛けられない'};
+  }
+  const d=CARDS[name];
+  if(!d||name==='core') return {err:name==='core'?'core: 実行できない。rm core で廃棄する':'bash: '+name+': 戦闘中にパイプや sudo でつなげるのは手札のコマンドだけ'};
+  const wantUp=hasOptArg(name,args);
+  const res2=reserved.concat(sudoCard?[sudoCard]:[]);
+  const card=findCard(name,wantUp,res2);
+  if(!card){
+    if(C.hand.some(c=>c.cmd===name&&!res2.includes(c))) return {err:G.deck.some(c=>c.cmd===name&&c.up)?name+' '+d.opt+' はいま手札にない（手札にあるのは強化前の '+name+'）':name+': オプション '+d.opt+' はまだ習得していない（apt upgrade か man ページで覚える）'};
+    return {err:'bash: '+name+': コマンドが見つかりません（手札にない）'};
+  }
+  let target=null;
+  if(d.target){ const t=pickTarget(args); if(t.err) return {err:name+': '+t.err}; target=t.pr; }
+  if(name==='!!'&&!C.last&&idx===0) return {err:'!!: このターンはまだ何も実行していない'};
+  return {card,sudoCard,target,args,cost:Math.max(0,costOf(card)-discount)+(sudoCard?costOf(sudoCard):0)};
+}
+function playCards(stages){
+  const C=G.C;
+  if(stages.length>2){ err('bash: パイプでつなげるのは 2 つまで'); return fail(); }
+  if(stages.length===2&&C.pipeUsed){ err('bash: パイプは 1 ターンに 1 回だけ'); return fail(); }
+  const plans=[], reserved=[];
+  for(let i=0;i<stages.length;i++){
+    const pl=planStage(stages[i],reserved,i>0?1:0,i);
+    if(pl.err){ err(pl.err); return fail(); }
+    plans.push(pl); reserved.push(pl.card); if(pl.sudoCard) reserved.push(pl.sudoCard);
+  }
+  const total=plans.reduce((s,x)=>s+x.cost,0);
+  if(total>C.cpu){ err('CPU が足りない（必要 '+total+' / 残り '+C.cpu+'）。end でターンを終える'); return fail(); }
+  C.cpu-=total; mark();
+  if(stages.length===2){ C.pipeUsed=true; ev('パイプでつないだ。右側のコストが 1 下がった。','dim'); }
+  for(const pl of plans){
+    if(G.over||!G.C) break;
+    C.hand.splice(C.hand.indexOf(pl.card),1);
+    if(pl.sudoCard){ C.hand.splice(C.hand.indexOf(pl.sudoCard),1); C.exh.push(pl.sudoCard); ev('sudo: root 権限で実行する。効果 2 倍。','good'); }
+    (CARDS[pl.card.cmd].type==='pow'?C.exh:C.disc).push(pl.card);
+    runCard(pl.card.cmd,pl.card.up,pl.target,pl.sudoCard?2:1,pl.args);
+    if(pl.card.cmd!=='!!') C.last={cmd:pl.card.cmd,up:pl.card.up,pid:pl.target?pl.target.pid:null,args:pl.args};
+  }
+  if(G.over||!G.C) return;
+  if(!here().length) endCombat(false); else E.showHand=true;
+}
+function runCard(cmd,up,target,m,args){
+  const C=G.C, S=G.str;
+  const live=t=>{ if(t&&G.host.procs.includes(t)&&t.dir===G.cwd) return t; const vs=visible(); return vs.length?vs[0]:null; };
+  const gone=()=>ev(cmd+': 対象がもういない。','dim');
+  switch(cmd){
+    case 'kill':  { const t=live(target); if(!t) return gone(); hit(t,((up?10:6)+S)*m,!up); break; }
+    case 'pkill': { const t=live(target); if(!t) return gone(); hit(t,((up?5:3)+S)*m,!up); break; }
+    case 'killall': {
+      let ts=visible(); const nm=(args||[]).find(a=>a[0]!=='-'&&!/^\d+$/.test(a));
+      if(nm&&ts.some(x=>x.name===nm)) ts=ts.filter(x=>x.name===nm);
+      if(!ts.length) return gone();
+      ts.forEach(t=>hit(t,((up?8:5)+S)*m,!up)); break;
+    }
+    case 'xargs': { const t=live(target); if(!t) return gone(); hit(t,(C.hand.length*(up?3:2)+S)*m,false); break; }
+    case 'nice':   { const b=(up?8:5)*m; C.block+=b; ev('ブロック +'+b+'（計 '+C.block+'）','good'); break; }
+    case 'ulimit': { const b=(up?16:12)*m; C.block+=b; ev('ブロック +'+b+'（計 '+C.block+'）','good'); break; }
+    case 'renice': { const t=live(target); if(!t) return gone(); const n=up?3:2; t.weakN=Math.max(t.weakN,n); t.weakT=Math.max(t.weakT,n*m); ev(tag(t)+' の優先度を下げた。'+t.weakT+' ターンのあいだ攻撃 -'+t.weakN+'。','good'); break; }
+    case 'strace': { const t=live(target); if(!t) return gone(); if(t.hidden){ t.hidden=false; ev('rootkit の隠蔽が剥がれた。もう ps にも映る。','warn'); } t.vulnT=Math.max(t.vulnT,(up?3:2)*m); ev(tag(t)+' の動きを丸裸にした。'+t.vulnT+' ターンのあいだ被ダメージ 1.5 倍。','good'); break; }
+    case 'top':   { const n=drawCards((up?3:2)*m); ev('カードを '+n+' 枚引いた。','good'); break; }
+    case 'watch': { C.watch+=(up?5:3)*m; ev('watch を常駐させた。毎ターン開始時にランダムな敵へ '+C.watch+' ダメージ。','good'); break; }
+    case '!!': {
+      const L=C.last; if(!L) return ev('!!: 繰り返すコマンドがない。','dim');
+      ev('!! → '+L.cmd+(L.up&&CARDS[L.cmd].opt?' '+CARDS[L.cmd].opt:''),'dim');
+      runCard(L.cmd,L.up,L.pid?here().find(x=>x.pid===L.pid):null,m,L.args); break;
+    }
+  }
+}
+function enemyPhase(){
+  const C=G.C;
+  for(const pr of here().slice()){
+    if(G.over) return;
+    if(pr.hp<=0||!G.host.procs.includes(pr)) continue;
+    pr.block=0;
+    const mv=intent(pr), who=nameOf(pr);
+    switch(mv.t){
+      case 'a':
+        for(let i=0;i<(mv.x||1)&&!G.over;i++){
+          const d=atkValue(pr,mv), took=hurt(d,pr.name), blk=d-took;
+          ev(who+' の攻撃 '+d+'。'+(took===0?'すべてブロックした。':blk>0?blk+' 防いで '+took+' ダメージ。':took+' ダメージ。'),took?'bad':'good');
+        }
+        break;
+      case 'g': pr.block=mv.n; ev(who+' はガードを固めた（'+mv.n+'）。','warn'); break;
+      case 'b': pr.buff+=mv.n; ev(who+' は自分を強化した。攻撃 +'+mv.n+'。','warn'); break;
+      case 'fork':
+        if(here().filter(x=>x.name==='forkbomb').length<3){ const c=spawn('forkbomb',pr.dir,{aware:true,mi:1}); ev(tag(pr)+' が fork した → '+tag(c),'bad'); }
+        else ev(tag(pr)+' は fork に失敗した（プロセス数の上限）。','dim');
+        break;
+      case 'summon':
+        if(here().filter(x=>x.name==='bug').length<2){ const c=spawn('bug',pr.dir,{aware:true}); ev(who+' が bug['+c.pid+'] を生み出した。','bad'); }
+        else ev(who+' は bug を生み出せなかった。','dim');
+        break;
+      case 'curse':
+        for(let i=0;i<mv.n;i++) C.disc.push({id:++G.cardId,cmd:'core',up:false});
+        ev(who+' が core ダンプを '+mv.n+' 枚、捨て札に送り込んできた。','bad'); break;
+      default: ev(who+' は様子を見ている。','dim');
+    }
+    pr.mi++;
+    if(pr.weakT>0) pr.weakT--;
+    if(pr.vulnT>0) pr.vulnT--;
+  }
+}
+function endTurn(){
+  const C=G.C;
+  C.disc.push(...C.hand); C.hand=[];
+  ev('── 敵のターン ──','dim');
+  enemyPhase();
+  if(G.over) return;
+  worldTick();
+  if(G.over) return;
+  if(!here().length){ endCombat(false); return; }
+  newTurn();
+}
+function endCombat(fled){
+  const C=G.C; G.C=null;
+  if(fled||!C) return;
+  ev('== 戦闘終了 ==','good');
+  if(C.killed>0) offerReward();
+}
+function offerReward(){
+  const opts=[], sum=POOL.reduce((s,x)=>s+x[1],0); let guard=0;
+  while(opts.length<3&&guard++<60){ let r=rnd()*sum; const c=(POOL.find(x=>(r-=x[1])<0)||POOL[0])[0]; if(!opts.includes(c)) opts.push(c); }
+  G.reward=opts;
+  ev('戦利品: 次のうち 1 つを ~/bin にインストールできる。','warn');
+  opts.forEach(c=>E.ev.push(cardLine({cmd:c,up:false},'  apt install → ')));
+  ev('  例: apt install '+opts[0]+'   いらなければ無視してよい（次の戦利品が出ると消える）','dim');
+}
+function learnMan(node){
+  if(!node.parent||!node.parent.children.includes(node)) return;
+  const d=CARDS[node.cmd], c=G.deck.find(x=>x.cmd===node.cmd&&!x.up);
+  if(c){ c.up=true; detach(node); mark(); ev('man ページを読んで '+node.cmd+' のオプション '+d.opt+' を覚えた。→ '+d.desc(true,G.str),'good'); }
+  else if(G.deck.some(x=>x.cmd===node.cmd)){ detach(node); ev('もう知っている内容だった。','dim'); }
+  else ev('まだ ~/bin に '+node.cmd+' がない。インストールしてから読めば身につく。','dim');
 }
 
 /* ---------- ヒント（手が止まったときだけ出す。1段目はぼかし、2段目で具体的に） ---------- */
@@ -524,16 +918,25 @@ function hintSegs(level){
   return a;
 }
 function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]
-  const H=G.host, vis=here().filter(x=>!x.hidden), K=H.key;
-  const pot=G.home.children.find(c=>c.kind==='script'&&(c.effect==='potion'||c.effect==='elixir'));
-  if(vis.length){
-    const t=vis.find(x=>x.drop)||vis[0];
-    if(pot&&G.hp<=G.maxhp*0.4) return ['HP が危ない。ホーム（~）に回復用のスクリプトがある。','`sh ~/'+pot.name+'` で回復する。敵は '+tag(t)+'。'];
-    return ['同じ場所に敵プロセスがいる。PID を確かめて、シグナルを送って終了させる。離れるなら cd。',
-      (t.def.resist?'zombie に普通の kill は効きにくい。`kill -9 '+t.pid+'`':'`kill '+t.pid+'`')+' で '+tag(t)+' を攻撃する（倒れるまで繰り返す）。'+(pot?'HP が減ったら `sh ~/'+pot.name+'` で回復。':'')];
+  const H=G.host, K=H.key;
+  if(G.C){
+    const C=G.C, vs=visible();
+    const nudge='戦闘中に打てるのは手札のコマンドだけ。[ ] の中の数字が CPU コスト。打ち終わったら end。hand で状況を見直せる。';
+    if(!vs.length) return ['相手は ps に映らない。それでも /proc には痕跡が残る。','`ls /proc` で PID を洗い出し、`cat /proc/<PID>/status` で rootkit を見つけて、手札の kill に PID を付けて打つ。'];
+    const incoming=here().reduce((s,p)=>{ const mv=intent(p); return s+(mv.t==='a'?atkValue(p,mv)*(mv.x||1):0); },0);
+    const playable=C.hand.filter(c=>c.cmd!=='core'&&!CARDS[c.cmd].prefix&&c.cmd!=='!!'&&costOf(c)<=C.cpu);
+    const pot=G.home.children.find(c=>c.kind==='script'&&(c.effect==='potion'||c.effect==='elixir'));
+    if(pot&&G.hp<=G.maxhp*0.35) return ['HP が危ない。スクリプトは戦闘中でも CPU を使わない。','`sh ~/'+pot.name+'` で回復する。'];
+    const blk=playable.find(c=>c.cmd==='nice'||c.cmd==='ulimit');
+    if(incoming>C.block&&blk) return [nudge,'このターン、敵の攻撃が合計 '+incoming+' 来る。`'+cardLabel(blk)+'` でブロックを積む。'];
+    const atk=playable.find(c=>CARDS[c.cmd].type==='atk');
+    if(atk){ const t=vs.slice().sort((a,b)=>a.hp-b.hp)[0]; return [nudge,'`'+cardLabel(atk)+(CARDS[atk.cmd].target?' '+t.pid:'')+'` で攻撃する。']; }
+    if(playable.length){ const c=playable[0]; return [nudge,'`'+cardLabel(c)+(CARDS[c.cmd].target?' '+vs[0].pid:'')+'` を使う。']; }
+    return [nudge,'もう打てるコマンドがない。`end` でターンを終える。'];
   }
+  if(G.maint&&G.cwd===H.root&&H.turns<=3) return ['新しいホストに着くたびに 1 回だけ、手入れができる。','`sleep` で HP を回復するか、`apt upgrade kill` のようにオプションを 1 つ習得する。'];
   if(!H.next){
-    if(bossAlive()) return ['/ に前任者のメモがある。ps に映らない相手でも /proc には痕跡が残る。','`cat /NOTE.txt` を読む。rootkit の PID は `ls /proc` と `cat /proc/<PID>/status` で割り出し、`cd /root` してから `kill -9 <PID>`。'];
+    if(bossAlive()) return ['/ に前任者のメモがある。ps に映らない相手でも /proc には痕跡が残る。','`cat /NOTE.txt` を読む。`ls /proc` と `cat /proc/<PID>/status` で rootkit の PID を割り出し、`cd /root` で乗り込む。'];
     return ['flag.txt のロックはもう外れている。','`cat /root/flag.txt` でクリア。'];
   }
   const mine=G.cwd.children.concat(G.home.children).find(c=>c.kind==='key'&&c.host===H.next);
@@ -549,7 +952,7 @@ function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]
     return ['ログの行に書かれたパスが目的地。鍵はアーカイブに入っている。','`cd '+pathStr(K.dir)+'` で移動する。鍵は '+K.node.name+' の中。'];
   }
   if(K&&K.mode==='keeper'&&H.procs.includes(K.proc))
-    return ['鍵はあるプロセスが握っている。ログに PID と居場所が書かれている。','`cd '+pathStr(K.proc.dir)+'` で乗り込み、'+tag(K.proc)+' を倒す。手強いので `kill -9`、`kill -STOP`、あれば `sudo kill` を使う。'];
+    return ['鍵はあるプロセスが握っている。ログに PID と居場所が書かれている。','`cd '+pathStr(K.proc.dir)+'` で乗り込み、'+tag(K.proc)+' を倒す。手強いので、先にほかの敵でデッキを育てておく手もある。'];
   let k=null; (function rec(n){ if(n.kind==='key'&&n.host===H.next) k=n; if(n.children&&!n.locked) n.children.forEach(rec); })(H.root);
   if(k) return ['ログの行末にあるパスが鍵の場所。そこへ移動する。'+(k.name[0]==='.'?'普通の ls では見えないかもしれない。':''),'`cd '+pathStr(k.parent)+'` で移動する（途中まで打って Tab を押すと補完できる）。'];
   return ['鍵が見当たらない。ファイルを名前で探すコマンドがある。','`find / -name "*.pem"` で探す。消してしまったなら `reboot -f` でやり直す。'];
@@ -568,7 +971,8 @@ function readFile(node,cmd,label){
     E.win=true;
     return ['FLAG{y0u_4r3_r00t_'+G.seed.toString(16)+'}'];
   }
-  if(node.kind==='ticket'){ E.tickets.push(node); return [USER+' ALL=(ALL) NOPASSWD: ALL','# 一回限りの sudo 許可証']; }
+  if(node.kind==='man'){ E.mans.push(node); return manLines(node.cmd); }
+  if(node.kind==='coin'){ E.coins.push(node); return ['WALLET v1','credits: '+node.amount]; }
   if(node.kind==='script') return scriptLines(node);
   if(node.kind==='key') return ['-----BEGIN OPENSSH PRIVATE KEY-----','b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABFwAAAAdzc2gtcn','# '+node.host+' に入るための秘密鍵','-----END OPENSSH PRIVATE KEY-----'];
   return node.lines||[];
@@ -586,7 +990,7 @@ function procFile(parts,cmd,label){   // /proc/PID/{status,cmdline,cwd}
   }
   if(parts[2]==='cmdline') return [pr.name];
   if(parts[2]==='cwd') return [pathStr(pr.dir)];
-  return ['Name:\t'+pr.name,'State:\t'+(pr.stun>0?'T (stopped)':pr.alerted?'R (running)':'S (sleeping)'),'HP:\t'+pr.hp+'/'+pr.maxhp,'ATK:\t'+pr.atk,'Cwd:\t'+pathStr(pr.dir),'# '+pr.def.info];
+  return ['Name:\t'+pr.name,'State:\tR (running)','HP:\t'+pr.hp+'/'+pr.maxhp,'Next:\t'+intentText(pr),'Cwd:\t'+pathStr(pr.dir),'# '+pr.def.info];
 }
 // ファイル引数 → 行配列（失敗時 null）。fail() と cost を処理する
 function readArg(arg,cmd){
@@ -607,10 +1011,11 @@ function globRe(pat,ci){ return new RegExp('^'+pat.replace(/[.+^${}()|[\]\\]/g,'
 /* ---------- ls 表示 ---------- */
 function nameSeg(n,label){
   let cls='', nm=label||n.name;
-  if(n.type==='dir'){ cls='c-dir'; if(!label) nm+='/'; }
+  if(n.type==='dir'){ cls=n.shop?'c-shop':'c-dir'; if(!label) nm+='/'; }
   else if(n.kind==='script'&&n.exec) cls='c-exec';
   else if(n.kind==='archive') cls='c-arc';
-  else if(n.kind==='key'||n.kind==='flag'||n.kind==='ticket') cls='c-key';
+  else if(n.kind==='key'||n.kind==='flag'||n.kind==='coin') cls='c-key';
+  else if(n.kind==='man') cls='k-skl';
   if(n.kind==='key'&&E) E.sawKey=true;
   return [nm,cls];
 }
@@ -623,6 +1028,7 @@ function longSegs(n,label){
 
 /* ---------- スクリプト実行 ---------- */
 function runScript(arg,via){
+  if(norm(arg).join('/')==='home/'+USER+'/bin/deckd') return about();
   const r=resolve(arg);
   if(r.err){ err('bash: '+arg+': '+EMSG[r.err]); return fail(); }
   const f=r.node;
@@ -631,20 +1037,29 @@ function runScript(arg,via){
   if(via==='path'&&!f.exec){ err('bash: '+arg+': '+EMSG.perm); hint('実行権限がない。chmod +x '+arg+' するか、sh '+arg+' で直接実行する。'); return fail(); }
   E.cost=1; mark();
   detach(f);
-  if(f.infected){ ev(f.name+' はマルウェアに感染していた。4 ダメージ。','bad'); hurt(4,'感染した '+f.name); return; }
+  if(f.infected){
+    const took=hurt(6,'感染した '+f.name);
+    ev(f.name+' はマルウェアに感染していた。'+took+' ダメージ。デッキに core が 1 枚混ざった。','bad');
+    const c=addCard('core',false); if(G.C) G.C.disc.push(c);
+    return;
+  }
   switch(f.effect){
-    case 'potion': { const b=G.hp; G.hp=Math.min(G.maxhp,G.hp+8); ev('HP が '+(G.hp-b)+' 回復した。（'+G.hp+'/'+G.maxhp+'）','good'); break; }
+    case 'potion': { const b=G.hp; G.hp=Math.min(G.maxhp,G.hp+12); ev('HP が '+(G.hp-b)+' 回復した。（'+G.hp+'/'+G.maxhp+'）','good'); break; }
     case 'elixir': G.hp=G.maxhp; ev('HP が全回復した。（'+G.hp+'/'+G.maxhp+'）','good'); break;
-    case 'patch': G.atk++; ev('パッチを適用した。ATK が '+G.atk+' になった。','good'); break;
-    case 'firewall': G.shield=7; ev('ファイアウォールを展開した。6ターンのあいだ被ダメージ半減。','good'); break;
+    case 'patch': G.str++; ev('パッチを適用した。攻撃コマンドのダメージが +'+G.str+' になった。','good'); break;
+    case 'firewall':
+      if(G.C){ G.C.block+=15; ev('ファイアウォールを展開した。ブロック +15（計 '+G.C.block+'）','good'); }
+      else { G.preblock+=10; ev('ファイアウォールを仕込んだ。次の戦闘の最初のターンにブロック '+G.preblock+'。','good'); }
+      break;
     case 'bomb': {
-      const ts=here();
-      if(!ts.length) ev('bomb.sh は空振りした。ここにプロセスはいない。','dim');
-      ts.forEach(t=>hit(t,8,false));
+      const ts=visible();
+      if(!ts.length) ev('bomb.sh は空振りした。ここに見えているプロセスはいない。','dim');
+      ts.forEach(t=>hit(t,12,false));
       break;
     }
   }
   ev(f.name+' は実行後に自己消去した。','dim');
+  if(G.C){ if(!here().length) endCombat(false); else E.showHand=true; }
 }
 
 /* ---------- コマンド ---------- */
@@ -660,23 +1075,32 @@ const CMDS={
     p('コマンド一覧（詳しくは man <command>）','head');
     [['見る','ls  pwd  tree  cat  file  ps  status  free  df'],
      ['動く','cd  ssh'],
-     ['戦う','kill  killall  sudo'],
+     ['戦う','手札のコマンド（kill、nice など）  end  hand  deck    パイプ | は 1 ターンに 1 回'],
+     ['育てる','apt install  apt upgrade  apt remove  apt list  sleep    mirror の中ではクレジットで何度でも'],
      ['道具','./script.sh  sh  chmod  mv  rm  tar'],
-     ['探す','find  grep  head  tail  wc  sort  uniq   （パイプ | が使える）'],
-     ['ほか','hint  man  history  echo  clear  reboot']].forEach(r=>pseg([['  '+r[0]+'  ','warn'],[r[1],'']]));
-    p('ターンを消費するのは cd / cat / kill / スクリプト実行 など。ls と ps は何度使ってもよい。','dim');
+     ['探す','find  grep  head  tail  wc  sort  uniq'],
+     ['ほか','hint  man  history  echo  clear  reboot']].forEach(r=>pseg([['  '+r[0].padEnd(4,'　')+'  ','warn'],[r[1],'']]));
+    p('探索中は cd / cat / スクリプト実行などで時間が進む。ls と ps は何度使ってもよい。','dim');
     p('何をすればいいか迷ったら hint。','dim');
   },
-  man(args){
-    const m=MAN[args[0]==='bash'||(args[0]||'').includes('/')?'sh':args[0]];
+  man(args,ctx){
     if(!args.length){ err('man: どのコマンドを調べますか？ 例: man kill'); return fail(); }
-    if(!m){ err('man: '+args[0]+' のマニュアルはありません'); return fail(); }
+    const a=args[0];
+    if(/\.1$/.test(a)) return CMDS.cat([a],ctx||{});
+    if(CARDS[a]){
+      manLines(a).forEach(l=>p(l));
+      const n=G.deck.filter(c=>c.cmd===a).length;
+      p(n?'    いまのデッキに '+n+' 枚（うち強化済み '+G.deck.filter(c=>c.cmd===a&&c.up).length+' 枚）':'    まだデッキにない','dim');
+      return;
+    }
+    const m=MAN[a==='bash'||a.includes('/')?'sh':a];
+    if(!m){ err('man: '+a+' のマニュアルはありません'); return fail(); }
     p(m[0],'head'); p('  '+m[1]);
   },
   pwd(){ p(pathStr(G.cwd)); },
   whoami(){ p(USER); },
   hostname(){ p(G.host.name); },
-  id(){ p('uid=1000('+USER+') gid=1000('+USER+') groups=1000('+USER+')'+(G.sudo>0?',27(sudo)':'')); },
+  id(){ p('uid=1000('+USER+') gid=1000('+USER+') groups=1000('+USER+')'); },
   echo(args){ p(args.join(' ')); },
   date(){ p('Wed Dec  2 '+String(3+Math.floor(G.turns/60)).padStart(2,'0')+':'+String(G.turns%60).padStart(2,'0')+':00 JST 2026'); },
   uptime(){ p('up '+G.turns+' turns,  1 user,  このホストでの滞在 '+G.host.turns+' ターン'); },
@@ -684,11 +1108,15 @@ const CMDS={
   clear(){ E.clear=true; },
   status(){
     p(USER+'@'+G.host.name+'  '+G.floor+'F / '+FLOORS+'F','head');
-    p('  HP    '+G.hp+' / '+G.maxhp+(G.shield>0?'   （ファイアウォール 残り '+(G.shield)+' ターン）':''));
-    p('  ATK   '+G.atk);
-    p('  Lv    '+G.lv+'   （次のレベルまで経験値 '+(6*G.lv-G.xp)+'）');
-    p('  sudo  '+G.sudo+' 枚');
-    p('  ターン '+G.turns+'   撃破 '+G.kills);
+    p('  HP        '+G.hp+' / '+G.maxhp);
+    p('  攻撃補正  +'+G.str+'   （patch.sh で増える）');
+    p('  デッキ    '+G.deck.length+' 枚   （deck で一覧）');
+    p('  所持      '+G.cr+' cr   （apt ミラーで使う）');
+    if(G.C) p('  戦闘中    ターン '+G.C.turn+' / CPU '+G.C.cpu+' / ブロック '+G.C.block);
+    if(G.preblock) p('  仕込み    次の戦闘の最初にブロック '+G.preblock);
+    if(G.maint) p('  手入れ    このホストでまだ 1 回できる（sleep / apt upgrade / apt remove）');
+    if(G.reward) p('  戦利品    apt install '+G.reward.join(' | '));
+    p('  ターン    '+G.turns+'   撃破 '+G.kills);
   },
   free(){
     p('              total        used        free','dim');
@@ -705,7 +1133,7 @@ const CMDS={
       const r=resolve(a);
       if(r.err){ err('file: '+a+': '+EMSG[r.err]); fail(); continue; }
       const n=r.node;
-      const t=n.type==='dir'?'directory':n.kind==='script'?'POSIX shell script, UTF-8 text'+(n.exec?' executable':''):n.kind==='archive'?'gzip compressed data (tar archive)':n.kind==='key'?'OpenSSH private key':'UTF-8 text';
+      const t=n.type==='dir'?'directory':n.kind==='script'?'POSIX shell script, UTF-8 text'+(n.exec?' executable':''):n.kind==='archive'?'gzip compressed data (tar archive)':n.kind==='key'?'OpenSSH private key':n.kind==='man'?'troff or preprocessor input, UTF-8 text (man page)':'UTF-8 text';
       p(a+': '+t);
     }
   },
@@ -716,6 +1144,7 @@ const CMDS={
     targets.forEach((t,ti)=>{
       const parts=norm(t);
       if(targets.length>1){ if(ti) p(''); p(t+':'); }
+      if(isBin(parts)){ binListing(long); return; }
       if(parts[0]==='proc'){
         if(parts.length===1){ pseg(G.host.procs.map(x=>x.pid).concat([G.pid]).sort((a,b)=>a-b).reduce((a,x,i)=>{ if(i) a.push(['  ','']); a.push([String(x)+'/','c-dir']); return a; },[])); return; }
         const pr=G.host.procs.find(x=>String(x.pid)===parts[1]);
@@ -732,12 +1161,14 @@ const CMDS={
       const kids=n.children.filter(c=>all||c.name[0]!=='.').sort((a,b)=>a.name.replace(/^\./,'').localeCompare(b.name.replace(/^\./,'')));
       if(long){
         if(all){ pseg([['drwxr-xr-x '+(inHome(n)?USER:'root')+'   4096 ','dim'],['./','c-dir']]); pseg([['drwxr-xr-x root   4096 ','dim'],['../','c-dir']]); }
+        if(n===G.home) pseg([['drwxr-xr-x '+USER+'   4096 ','dim'],['bin/','c-dir']]);
         kids.forEach(k=>pseg(longSegs(k)));
-        if(!kids.length&&!all) p('合計 0','dim');
+        if(!kids.length&&!all&&n!==G.home) p('合計 0','dim');
       } else {
         const segs=[];
         if(all){ segs.push(['./','c-dir'],['  ',''],['../','c-dir']); }
         kids.forEach(k=>{ if(segs.length) segs.push(['  ','']); segs.push(nameSeg(k)); });
+        if(n===G.home){ if(segs.length) segs.push(['  ','']); segs.push(['bin/','c-dir']); }
         if(segs.length) pseg(segs);
       }
     });
@@ -745,25 +1176,33 @@ const CMDS={
   cd(args){
     let t=args[0];
     if(t===undefined) t='~';
-    if(t==='-'){ if(!G.prev||G.prev.locked||!pathParts(G.prev).length&&G.prev!==G.host.root){ err('bash: cd: OLDPWD が設定されていません'); return fail(); } t=pathStr(G.prev); p(t); }
+    if(t==='-'){ if(!G.prev||!pathParts(G.prev).length&&G.prev!==G.host.root){ err('bash: cd: OLDPWD が設定されていません'); return fail(); } t=pathStr(G.prev); p(t); }
     const parts=norm(t);
     if(parts[0]==='proc'){ err('bash: cd: '+t+': 仮想ファイルシステムには入れない（ls /proc と cat /proc/<PID>/status は使える）'); return fail(); }
+    if(isBin(parts)){ err('bash: cd: '+t+': ここはデッキ置き場。中身は ls ~/bin か deck で見られる'); return fail(); }
     const r=walk(parts);
     if(r.err){ err('bash: cd: '+t+': '+EMSG[r.err]); return fail(); }
     const n=r.node;
     if(n.type!=='dir'){ err('bash: cd: '+t+': '+EMSG.notdir); return fail(); }
-    if(n.locked){ err('bash: cd: '+t+': '+EMSG.perm); hint('鍵がかかっている。sudo chmod +rx '+t+' で開けられる。'); return fail(); }
     if(n===G.cwd) return;
-    for(const pr of here()){
+    if(G.C){   // 逃走
+      const C=G.C;
+      if(C.cpu<1){ err('bash: cd: 逃げる余力がない（CPU 0）。end でターンを終える'); return fail(); }
+      C.cpu--;
+      for(const pr of here()){
+        if(G.over) return;
+        const mv=intent(pr);
+        if(mv.t!=='a') continue;
+        const d=atkValue(pr,mv), took=hurt(d,pr.name);
+        ev('背を向けた隙に '+nameOf(pr)+' の攻撃 '+d+'。'+(took?took+' ダメージ。':'ブロックした。'),took?'bad':'good');
+      }
       if(G.over) return;
-      if(pr.alerted&&pr.stun<=0&&chance(0.4)){ ev('背を向けた隙に——','dim'); attack(pr); }
+      endCombat(true); E.fled=true;
+      ev('戦闘から離脱した。','dim');
     }
-    if(G.over) return;
     if(!n.visited) mark();
     G.prev=G.cwd; G.cwd=n; n.visited=true; E.cost=1;
-    const ps=here().filter(x=>!x.hidden);
-    if(ps.length) ev('プロセスの気配: '+ps.map(tag).join('  '),'warn');
-    if(here().some(x=>x.hidden)) ev('……何かに見られている気がする。','dim');
+    if(n.shop) E.shopShow=true;
   },
   cat(args,ctx){
     if(!args.length){ if(ctx.stdin){ ctx.stdin.forEach(l=>p(l)); return; } err('usage: cat <file>'); return fail(); }
@@ -825,7 +1264,7 @@ const CMDS={
       if(r.err){ err('grep: '+start+': '+EMSG[r.err]); return fail(); }
       E.cost=Math.max(E.cost,2);
       const rec=(n,label)=>{
-        if(n.type==='file'){ if(n.kind==='archive'||n.kind==='flag'||n.kind==='ticket') return; const save=E.tickets.length; const lines=readFile(n,'grep',label); E.tickets.length=save; if(lines) scan(lines,label); return; }
+        if(n.type==='file'){ if(n.kind==='archive'||n.kind==='flag'||n.kind==='man'||n.kind==='coin') return; const save=E.mans.length; const lines=readFile(n,'grep',label); E.mans.length=save; if(lines) scan(lines,label); return; }
         if(n.virtual) return;
         if(n.locked){ err('grep: '+label+': '+EMSG.perm); return; }
         n.children.forEach(c=>rec(c,(label==='/'?'':label)+'/'+c.name));
@@ -872,8 +1311,8 @@ const CMDS={
       const kids=d.children.filter(c=>c.type==='dir'&&!c.virtual);
       kids.forEach((k,i)=>{
         const last=i===kids.length-1;
-        const note=k===G.cwd?'   <- 現在地':k.locked?'   [locked]':k.visited?'':'   (未踏)';
-        pseg([[prefix+(last?'└── ':'├── '),'dim'],[k.name+'/','c-dir'],[note,k===G.cwd?'warn':'dim']]);
+        const note=(k.shop?'   [apt ミラー]':'')+(k===G.cwd?'   <- 現在地':k.visited?'':'   (未踏)');
+        pseg([[prefix+(last?'└── ':'├── '),'dim'],[k.name+'/',k.shop?'c-shop':'c-dir'],[note,k===G.cwd?'warn':'dim']]);
         rec(k,prefix+(last?'    ':'│   '));
       });
     };
@@ -882,62 +1321,15 @@ const CMDS={
   ps(args){
     const all=args.some(a=>/^-?(aux|ax|ef|e|A|a|x)$/.test(a));
     const list=(all?G.host.procs:here()).filter(x=>!x.hidden);
-    pseg([['  PID STAT    HP  ATK COMMAND'+(all?'       CWD':''),'dim']]);
-    pseg([[String(G.pid).padStart(5)+' R    '+String(G.hp).padStart(3)+'/'+String(G.maxhp).padEnd(3)+String(G.atk).padStart(3)+' bash (あなた)'+(all?' '+pathStr(G.cwd):''),'good']]);
+    pseg([['  PID STAT      HP  COMMAND       '+(all?'CWD':'NEXT'),'dim']]);
+    pseg([[String(G.pid).padStart(5)+' R    '+(G.hp+'/'+G.maxhp).padStart(7)+'  bash (あなた)'+(all?' '+pathStr(G.cwd):''),'good']]);
     list.slice().sort((a,b)=>a.pid-b.pid).forEach(x=>{
-      const st=x.stun>0?'T':x.name==='zombie'?'Z':x.alerted?'R':'S';
-      pseg([[String(x.pid).padStart(5)+' '+st+'    '+String(x.hp).padStart(3)+'/'+String(x.maxhp).padEnd(3)+String(x.atk).padStart(3)+' '+(all?x.name.padEnd(13):x.name),x.dir===G.cwd?'bad':''],[all?' '+pathStr(x.dir):'','dim']]);
+      const st=x.name==='zombie'?'Z':x.dir===G.cwd?'R':'S';
+      pseg([[String(x.pid).padStart(5)+' '+st+'    '+(x.hp+'/'+x.maxhp).padStart(7)+'  '+x.name.padEnd(13),x.dir===G.cwd?'bad':''],[' '+(all?pathStr(x.dir):intentText(x)),all?'dim':'warn']]);
     });
-    if(!all&&!list.length) p('（ここに敵対プロセスはいない）','dim');
+    if(!all&&!list.length) p(here().length?'（見えているプロセスはいない。だが、何かがいる）':'（ここに敵対プロセスはいない）','dim');
   },
-  top(){ CMDS.ps(['aux']); },
-  kill(args,ctx){
-    const SIG={'9':'KILL','KILL':'KILL','15':'TERM','TERM':'TERM','1':'TERM','HUP':'TERM','2':'TERM','INT':'TERM','3':'TERM','QUIT':'TERM','19':'STOP','STOP':'STOP','17':'STOP','TSTP':'STOP','20':'STOP','18':'CONT','CONT':'CONT'};
-    let sig='TERM'; const pids=[];
-    for(let i=0;i<args.length;i++){
-      const a=args[i];
-      if(a==='-l'){ p(' 9) SIGKILL  15) SIGTERM  18) SIGCONT  19) SIGSTOP'); return; }
-      let s=null;
-      if(a==='-s') s=args[++i]; else if(a[0]==='-') s=a.slice(1);
-      if(s!==null){ const k=SIG[String(s||'').toUpperCase().replace(/^SIG/,'')]; if(!k){ err('bash: kill: '+s+': 無効なシグナル指定です'); return fail(); } sig=k; continue; }
-      pids.push(a);
-    }
-    if(!pids.length){ err('kill: 使用法: kill [-9|-STOP|-CONT] <PID>'); return fail(); }
-    if(pids.length>1){ err('kill: 一度に狙えるのは 1 プロセスだけ。まとめて叩くなら killall <name>'); return fail(); }
-    const pid=pids[0];
-    if(!/^\d+$/.test(pid)){ err('bash: kill: '+pid+': 引数はプロセス ID でなければなりません'); hint('PID は ps で確認できる。'); return fail(); }
-    if(pid===String(G.pid)){ err('kill: 自分のシェルを終了させるのはやめておこう'); return fail(); }
-    const pr=G.host.procs.find(x=>String(x.pid)===pid);
-    if(!pr){ err('bash: kill: ('+pid+') - そのようなプロセスはありません'); return fail(); }
-    if(pr.dir!==G.cwd){ err('kill: ('+pid+') - ここからは届かない。'+pr.name+' は '+pathStr(pr.dir)+' にいる'); return fail(); }
-    E.cost=1; pr.alerted=true;
-    if(sig==='STOP'){
-      if(pr.def.boss){ ev('rootkit は SIGSTOP を握りつぶした。','warn'); return; }
-      if(pr.stopped){ ev(tag(pr)+' にはもう SIGSTOP が効かない。','warn'); return; }
-      pr.stopped=true; pr.stun=4; mark(); ev(tag(pr)+' を停止させた。3ターン動けない。','good'); return;
-    }
-    if(sig==='CONT'){ pr.stun=0; ev(tag(pr)+' に SIGCONT を送った。……なぜ起こした？','dim'); return; }
-    if(ctx.sudo){
-      G.sudo--;
-      ev('sudo チケットを 1 枚使った。（残り '+G.sudo+'）','dim');
-      if(pr.def.boss){ hit(pr,12,false); return; }
-      pr.hidden=false; pr.hp=0; mark(); ev('root 権限の一撃。','good'); killProc(pr,false); return;
-    }
-    if(sig==='KILL'){ hit(pr,G.atk*2+ri(-1,1),true); return; }
-    let d=Math.max(1,G.atk+ri(-1,1));
-    if(pr.def.resist){ d=Math.max(1,Math.floor(d/2)); ev('zombie は SIGTERM をほとんど無視している。','dim'); }
-    hit(pr,d,false);
-  },
-  killall(args){
-    const name=args.filter(a=>a[0]!=='-')[0];
-    if(!name){ err('usage: killall <name>'); return fail(); }
-    const ts=here().filter(x=>x.name===name&&!x.hidden);
-    if(!ts.length){ err(name+': プロセスが見つかりません'); return fail(); }
-    E.cost=1;
-    ts.forEach(t=>{ t.alerted=true; let d=Math.max(1,G.atk-1); if(t.def.resist) d=Math.max(1,Math.floor(d/2)); hit(t,d,false); });
-  },
-  pkill(args){ CMDS.killall(args); },
-  chmod(args,ctx){
+  chmod(args){
     const rest=args.filter(a=>!/^-[Rvf]+$/.test(a));
     if(rest.length<2){ err('usage: chmod <mode> <path>   例: chmod +x potion.sh'); return fail(); }
     const mode=rest[0], t=rest[1];
@@ -948,12 +1340,7 @@ const CMDS={
     const r=resolve(t);
     if(r.err){ err("chmod: '"+t+"' にアクセスできません: "+EMSG[r.err]); return fail(); }
     const n=r.node;
-    if(n.type==='dir'){
-      if(!n.locked){ hint('chmod: '+t+' は既に開いている。'); return; }
-      if(!ctx.sudo){ err("chmod: '"+t+"' のパーミッションを変更中: 許可されていない操作です"); hint('所有者は root。sudo chmod +rx '+t+' が必要。'); return fail(); }
-      G.sudo--; n.locked=false; E.cost=1; mark();
-      ev('sudo チケットを 1 枚使った。（残り '+G.sudo+'） '+t+' の鍵が外れた。','good'); return;
-    }
+    if(n.type==='dir'){ hint('chmod: '+t+' は既に開いている。'); return; }
     if(n.kind==='flag'){ err("chmod: '"+t+"' のパーミッションを変更中: 許可されていない操作です"); return fail(); }
     E.cost=1;
     if(n.kind==='script'&&grant!==null){ if(grant&&!n.exec) mark(); n.exec=grant; ev(n.name+(grant?' に実行権限を付けた。':' の実行権限を外した。'),grant?'good':'dim'); }
@@ -991,6 +1378,13 @@ const CMDS={
   cp(){ err('cp: ディスククォータにより複製は禁止されています'); fail(); },
   rm(args){
     const f=splitFlags(args), rec=f.has('r')||f.has('R');
+    if(G.C){
+      const c=G.C.hand.find(x=>x.cmd==='core');
+      if(f.rest[0]!=='core'||!c){ err('rm: 戦闘中に消せるのは手札の core だけ'); return fail(); }
+      if(G.C.cpu<1){ err('rm: CPU が足りない'); return fail(); }
+      G.C.cpu--; G.C.hand.splice(G.C.hand.indexOf(c),1); G.C.exh.push(c); mark();
+      ev('core を廃棄した。','good'); E.showHand=true; return;
+    }
     if(!f.rest.length){ err('usage: rm <file>'); return fail(); }
     for(const a of f.rest){
       const parts=norm(a);
@@ -1042,12 +1436,88 @@ const CMDS={
     }
     detach(k);
     detach(G.home);
-    const b=G.hp; G.hp=Math.min(G.maxhp,G.hp+3);
     genFloor(G.floor+1);
+    G.maint=true; G.reward=null;
     ev('');
     motd().forEach(l=>E.ev.push(l));
-    if(G.hp>b) ev('ひと息ついた。HP が '+(G.hp-b)+' 回復。','good');
+    ev('手入れの時間。このホストにいるあいだに、次のどれか 1 つだけできる。','warn');
+    ev('  sleep                  HP を 30% 回復する');
+    ev('  apt upgrade <コマンド>   オプションを 1 つ習得する（カードの強化）');
+    ev('  apt remove <コマンド>    デッキから 1 枚削る');
+    ev('  このホストにも apt ミラーがある。場所は grep mirror /var/log/syslog','dim');
     E.cost=0; E.newHost=true; mark();
+  },
+  deckd(){ about(); },
+  end(){
+    if(!G.C){ err('end: 戦闘中ではない'); return fail(); }
+    mark(); endTurn();
+  },
+  hand(){
+    if(!G.C){ p('戦闘中ではない。デッキは deck で見られる。','dim'); return; }
+    combatLines().forEach(l=>E.out.push(l));
+  },
+  deck(){
+    const groups=new Map(), order={atk:0,skl:1,pow:2,curse:3};
+    G.deck.forEach(c=>{ const k=cardLabel(c); if(!groups.has(k)) groups.set(k,{c,n:0}); groups.get(k).n++; });
+    p('~/bin  （デッキ '+G.deck.length+' 枚）','head');
+    [...groups.values()].sort((a,b)=>order[CARDS[a.c.cmd].type]-order[CARDS[b.c.cmd].type]||cardLabel(a.c).localeCompare(cardLabel(b.c)))
+      .forEach(g=>E.out.push(cardLine(g.c,'  ×'+g.n+' ')));
+    if(G.C) p('山札 '+G.C.draw.length+' / 手札 '+G.C.hand.length+' / 捨て札 '+G.C.disc.length+' / 廃棄 '+G.C.exh.length,'dim');
+  },
+  apt(args){
+    const sub=args[0], name=args[1], shop=G.cwd.shop||null;
+    if(!sub||sub==='list'){
+      if(shop&&!G.C){ shopLines().forEach(l=>E.out.push(l)); p(''); }
+      return CMDS.deck();
+    }
+    if(G.C){ err('E: 戦闘中は apt を使えない'); return fail(); }
+    if(sub==='install'){
+      if(name&&G.reward&&G.reward.includes(name)){   // 戦利品は無料
+        addCard(name,false); G.reward=null; mark();
+        ev(name+' を ~/bin にインストールした。（デッキ '+G.deck.length+' 枚）','good'); return;
+      }
+      if(shop){
+        const cd=name&&shop.cards.find(x=>!x.sold&&x.cmd===name);
+        const it=name&&shop.items.find(x=>!x.sold&&(x.effect+'.sh'===name||x.effect===name));
+        const buy=cd||it;
+        if(!buy){ err('E: '+(name?'パッケージ '+name+' はこのミラーにない。':'')+'品ぞろえは apt list'); return fail(); }
+        if(G.cr<buy.price){ err('E: クレジットが足りない（'+buy.price+' cr 必要 / 所持 '+G.cr+' cr）'); return fail(); }
+        G.cr-=buy.price; buy.sold=true; mark();
+        if(cd){ addCard(name,false); ev(name+' を購入して ~/bin にインストールした。（-'+buy.price+' cr / 残り '+G.cr+' cr / デッキ '+G.deck.length+' 枚）','good'); }
+        else { const f=makeScript(G.cwd,buy.effect,true); ev(f.name+' を購入した。この場所に置いてある。（-'+buy.price+' cr / 残り '+G.cr+' cr）','good'); }
+        return;
+      }
+      if(!G.reward){ err('E: インストールできるパッケージがない（敵を倒すと戦利品が出る。買うなら apt ミラーへ）'); return fail(); }
+      err('E: '+(name?'パッケージ '+name+' が見つかりません。':'')+'候補: '+G.reward.join(' / ')); return fail();
+    }
+    if(sub==='upgrade'||sub==='remove'){
+      const free=G.maint, price=sub==='upgrade'?UPGRADE_PRICE:removePrice();
+      if(!free&&!shop){ err('E: いまは手入れができない（新しいホストに着くたびに 1 回だけ無料。それ以外は apt ミラーで有料）'); return fail(); }
+      if(!name){ err('usage: apt '+sub+' <コマンド名>   デッキは deck で確認'); return fail(); }
+      let c;
+      if(sub==='upgrade'){
+        c=G.deck.find(x=>x.cmd===name&&!x.up&&CARDS[name].opt);
+        if(!c){ err(G.deck.some(x=>x.cmd===name)?'E: '+name+' はこれ以上強化できない':'E: '+name+' はデッキにない'); return fail(); }
+      } else {
+        c=G.deck.find(x=>x.cmd===name&&!x.up)||G.deck.find(x=>x.cmd===name);
+        if(!c){ err('E: '+name+' はデッキにない'); return fail(); }
+        if(G.deck.length<=5){ err('E: これ以上は減らせない（デッキは最低 5 枚）'); return fail(); }
+      }
+      if(!free&&G.cr<price){ err('E: クレジットが足りない（'+price+' cr 必要 / 所持 '+G.cr+' cr）'); return fail(); }
+      let note;
+      if(free){ G.maint=false; note='（このホストの手入れ分・無料）'; }
+      else { G.cr-=price; if(sub==='remove') G.removals++; note='（-'+price+' cr / 残り '+G.cr+' cr）'; }
+      mark();
+      if(sub==='upgrade'){ c.up=true; ev(name+' のオプション '+CARDS[name].opt+' を習得した。→ '+CARDS[name].desc(true,G.str)+' '+note,'good'); }
+      else { G.deck.splice(G.deck.indexOf(c),1); ev(cardLabel(c)+' を 1 枚アンインストールした。（デッキ '+G.deck.length+' 枚）'+note,'good'); }
+      return;
+    }
+    err('usage: apt install|upgrade|remove <名前>   apt list'); fail();
+  },
+  sleep(){
+    if(!G.maint){ err('sleep: いまは休めない（新しいホストに着くたびに 1 回。apt upgrade / remove と共通）'); return fail(); }
+    const b=G.hp; G.hp=Math.min(G.maxhp,G.hp+Math.ceil(G.maxhp*0.3)); G.maint=false; mark();
+    ev('ひと眠りした。HP が '+(G.hp-b)+' 回復。（'+G.hp+'/'+G.maxhp+'）','good');
   },
   reboot(args){
     const f=args.includes('-f')||args.includes('--force');
@@ -1065,10 +1535,10 @@ const CMDS={
 };
 ['vi','nano','emacs'].forEach(n=>CMDS[n]=CMDS.vim);
 ['mkdir','rmdir','ln','dd'].forEach(n=>CMDS[n]=CMDS.touch);
-['wget','ping','apt','apt-get','yum','dnf','nc','scp'].forEach(n=>CMDS[n]=CMDS.curl);
+['wget','ping','apt-get','yum','dnf','nc','scp'].forEach(n=>CMDS[n]=CMDS.curl);
 CMDS.ll=a=>CMDS.ls(['-l'].concat(a)); CMDS.la=a=>CMDS.ls(['-a'].concat(a)); CMDS.dir=CMDS.ls;
 CMDS['.']=CMDS.sh;
-const CMDNAMES=['ls','cd','pwd','cat','ps','kill','killall','chmod','sh','mv','rm','tar','find','grep','head','tail','wc','sort','uniq','tree','ssh','sudo','file','free','status','df','history','echo','clear','man','help','hint','reboot'];
+const CMDNAMES=['ls','cd','pwd','cat','ps','chmod','sh','mv','rm','tar','find','grep','head','tail','wc','sort','uniq','tree','ssh','file','free','status','df','history','echo','clear','man','help','hint','reboot','apt','sleep','deck','hand','end'];
 const SUDOABLE=new Set(['kill','chmod']);
 
 function headTail(args,ctx,which){
@@ -1100,25 +1570,25 @@ function tokenize(str){
   return toks;
 }
 
+const COMBAT_OK=new Set(['ls','ll','la','dir','pwd','ps','tree','status','free','df','hand','deck','help','man','hint','history','echo','clear','file','whoami','hostname','id','date','uptime','cat','sh','bash','source','.','reboot','apt','end','cd','rm','exit','logout']);
+const FILTERS=new Set(['grep','head','tail','wc','sort','uniq','less','more','cat']);
 function runOne(argv,stdin){
-  let name=argv[0], args=argv.slice(1), sudo=false;
-  if(name==='sudo'){
-    if(!args.length){ err('usage: sudo <command>'); return fail(); }
-    name=args[0]; args=args.slice(1);
-    if(name==='cd'){ err('sudo: cd: コマンドが見つかりません'); hint('cd はシェルの組み込みコマンドなので sudo では動かない。鍵のかかった場所は sudo chmod +rx で開ける。'); return fail(); }
-    if(['su','-i','-s','bash','sh'].includes(name)&&!args.length){ err('sudo: root シェルは無効化されています'); return fail(); }
-    if(!SUDOABLE.has(name)) hint('sudo: '+name+' に管理者権限は不要。チケットは消費しない。');
-    else if(G.sudo<=0){ err('sudo: チケットがありません（sudo_ticket を cat すると手に入る）'); return fail(); }
-    else sudo=true;
+  const name=argv[0], args=argv.slice(1);
+  if(G.C){
+    const ok=COMBAT_OK.has(name)||name.includes('/')||(stdin&&FILTERS.has(name));
+    if(!ok||(name==='cat'&&!stdin&&args.some(a=>norm(a)[0]!=='proc'))){
+      err(name+': 戦闘中は使えない。打てるのは手札のコマンド、end、cd（逃走）、ls、ps、hand、スクリプト'); return fail();
+    }
   }
   if(name.includes('/')) return runScript(name,'path');
+  if(name==='sudo'||(CARDS[name]&&name!=='core')){ err(name+': いまは使えない。~/bin のコマンドは戦闘中に手札から打つ（デッキは deck で確認）'); return fail(); }
   if(!Object.prototype.hasOwnProperty.call(CMDS,name)){
     err('bash: '+name+': コマンドが見つかりません');
     const near=CMDNAMES.filter(c=>c[0]===name[0]&&Math.abs(c.length-name.length)<=1).slice(0,3);
     hint(near.length?'もしかして: '+near.join(' / '):'help でコマンド一覧。');
     return fail();
   }
-  CMDS[name](args,{stdin,sudo});
+  CMDS[name](args,{stdin});
 }
 
 function exec(line){
@@ -1137,24 +1607,31 @@ function exec(line){
     const stages=[[]];
     groups[gi].forEach(t=>{ if(t.op==='|') stages.push([]); else stages[stages.length-1].push(t.v); });
     if(stages.some(s=>!s.length)){ if(groups[gi].length) res.lines.push([['bash: 構文エラー: 予期しないトークンです','']]); continue; }
-    E={out:[],err:[],ev:[],cost:0,fail:false,clear:false,hit:false,win:false,tickets:[],newHost:false};
-    let stdin=null;
-    stages.forEach((argv,si)=>{
-      if(si>0){ stdin=E.out.map(plain); E.out=[]; }
-      runOne(argv,stdin);
-    });
+    E={out:[],err:[],ev:[],cost:0,fail:false,clear:false,hit:false,win:false,mans:[],coins:[],newHost:false,fled:false,showHand:false,shopShow:false};
+    const wasCombat=!!G.C, first=stages[0][0];
+    if(wasCombat&&(first==='sudo'||(CARDS[first]&&first!=='core'))) playCards(stages);
+    else {
+      let stdin=null;
+      stages.forEach((argv,si)=>{
+        if(si>0){ stdin=E.out.map(plain); E.out=[]; }
+        runOne(argv,stdin);
+      });
+    }
     if(!G.tut.know&&(E.sawKey||E.out.some(l=>/key for /.test(plain(l))))){ G.tut.know=true; mark(); }
     if(E.fail) anyFail=true;
-    // 読み取りの副作用
-    E.tickets.forEach(t=>{ if(t.parent&&t.parent.children.includes(t)){ detach(t); G.sudo++; ev('sudo チケットを読み取った。（sudo '+G.sudo+' 枚）','good'); } });
+    E.mans.forEach(learnMan);
+    E.coins.forEach(f=>{ if(f.parent&&f.parent.children.includes(f)){ detach(f); G.cr+=f.amount; mark(); ev('クレジットを回収した。+'+f.amount+' cr（所持 '+G.cr+' cr）','good'); } });
     if(E.win&&!G.over){
-      G.over=true; G.won=true;
+      G.over=true; G.won=true; G.C=null;
       ev('');
       ev('rootkit は消え、サーバー群は静けさを取り戻した。','good');
-      ev('== CLEAR ==  '+G.turns+' ターン / 撃破 '+G.kills+' / Lv '+G.lv+' / seed '+G.seed,'good');
+      ev('== CLEAR ==  '+G.turns+' ターン / 撃破 '+G.kills+' / デッキ '+G.deck.length+' 枚 / seed '+G.seed,'good');
       ev('reboot でもう一度潜る。','dim');
     }
-    if(!G.over&&!E.newHost) for(let i=0;i<E.cost&&!G.over;i++) enemyTurn();
+    if(!G.over&&!E.newHost&&(!wasCombat||E.fled)) for(let i=0;i<E.cost&&!G.over;i++) worldTick();
+    if(!G.over&&!G.C&&here().length) startCombat();
+    if(!G.over&&G.C&&E.showHand) E.ev.push(compactLine());
+    if(!G.over&&!G.C&&E.shopShow&&G.cwd.shop) shopLines().forEach(l=>E.ev.push(l));
     if(E.clear){ res.clear=true; res.lines=[]; }
     res.lines.push(...E.err,...E.out,...E.ev);
     if(E.hit) res.hit=true;
@@ -1163,7 +1640,7 @@ function exec(line){
     if(G.over) break;
     if(failed&&joins[gi]==='&&') break;
   }
-  if(!G.over&&!res.reboot&&!['help','man','hint','clear','reboot'].includes(toks[0]&&toks[0].v)){
+  if(!G.over&&!res.reboot&&!['help','man','hint','clear','reboot','hand','deck','deckd','~/bin/deckd'].includes(toks[0]&&toks[0].v)){
     if(!G.tut.prog) G.tut.stall+=anyFail?2:1;
     const want=G.tut.off?0:G.tut.stall>=STALL2?2:G.tut.stall>=STALL1?1:0;
     if(want>G.tut.level){ G.tut.level=want; res.lines.push(hintSegs(want)); }
@@ -1177,14 +1654,20 @@ function complete(line){
   const head=m[1], tok=m[2];
   const words=head.split(/\||;|&&/).pop().trim().split(/\s+/).filter(Boolean);
   let cmd=words[0], cmdPos=words.length===0;
-  if(cmd==='sudo'){ cmd=words[1]; cmdPos=words.length===1; }
+  if(cmd==='sudo'){ const w=words.filter(x=>x!=='-n'); cmd=w[1]; cmdPos=w.length===1; }
+  const names=G.C?[...new Set(G.C.hand.filter(x=>x.cmd!=='core').map(x=>x.cmd))].concat(['end','hand','deck','ps','ls','cd','sh','man','hint','status','rm','cat']):CMDNAMES;
   let c=[];
   if(tok==='~') c=['~/'];
-  else if(cmdPos&&!tok.includes('/')) c=CMDNAMES.filter(x=>x.startsWith(tok)).map(x=>x+' ');
-  else if(cmd==='kill'&&!tok.startsWith('-')) c=here().filter(x=>!x.hidden&&String(x.pid).startsWith(tok)).map(x=>x.pid+' ');
-  else if(cmd==='killall'||cmd==='pkill') c=[...new Set(here().filter(x=>!x.hidden&&x.name.startsWith(tok)).map(x=>x.name+' '))];
+  else if(cmdPos&&!tok.includes('/')) c=names.filter(x=>x.startsWith(tok)).map(x=>x+' ');
+  else if(CARDS[cmd]&&CARDS[cmd].target&&!tok.startsWith('-')) c=visible().filter(x=>String(x.pid).startsWith(tok)).map(x=>x.pid+' ');
+  else if(cmd==='killall') c=[...new Set(visible().filter(x=>x.name.startsWith(tok)).map(x=>x.name+' '))];
+  else if(cmd==='apt'){
+    if(words.length===1) c=['install','upgrade','remove','list'].filter(x=>x.startsWith(tok)).map(x=>x+' ');
+    else if(words[1]==='install') c=(G.reward||[]).concat(G.cwd.shop?G.cwd.shop.cards.filter(x=>!x.sold).map(x=>x.cmd).concat(G.cwd.shop.items.filter(x=>!x.sold).map(x=>x.effect+'.sh')):[]).filter((x,i,a)=>a.indexOf(x)===i&&x.startsWith(tok)).map(x=>x+' ');
+    else c=[...new Set(G.deck.map(x=>x.cmd))].filter(x=>x.startsWith(tok)).map(x=>x+' ');
+  }
   else if(cmd==='ssh'&&!tok.startsWith('-')&&words[words.length-1]!=='-i') c=G.host.next&&G.host.next.startsWith(tok)?[G.host.next+' ']:[];
-  else if(cmd==='man') c=CMDNAMES.filter(x=>x.startsWith(tok)).map(x=>x+' ');
+  else if(cmd==='man'&&!tok.includes('.')) c=CMDNAMES.concat(Object.keys(CARDS)).filter(x=>x.startsWith(tok)).map(x=>x+' ');
   else {
     const i=tok.lastIndexOf('/'), dpart=i>=0?tok.slice(0,i+1):'', base=i>=0?tok.slice(i+1):tok;
     const r=dpart?resolve(dpart):{node:G.cwd};
@@ -1202,24 +1685,34 @@ function complete(line){
 G.home=mkdir(null,USER); G.home.visited=true;
 G.pid=newPid();
 makeScript(G.home,'potion',true);
+['kill','kill','kill','kill','kill','nice','nice','nice','nice','strace'].forEach(c=>addCard(c,false));
 genFloor(1);
 
 function intro(){
   return [
-    [['/dev/dungeon','banner']],
-    [['Linux コマンドで潜るローグライク','sub']],
+    [['~/bin/deckd','banner']],
+    [['// 引いたコマンドが、お前の武器だ。','dim']],
     [['','']],
-    [['ディレクトリが部屋、プロセスが敵、スクリプトが道具。','']],
-    [['5 台のホストを ssh で渡り、最深部の /root/flag.txt を読め。倒れたら最初から。','']],
-    [['まずは ',''],['ls','c-exec'],[' と ',''],['cat README','c-exec'],['。一覧は ',''],['help','c-exec'],['。手が止まるとヒントが出る（自分で呼ぶなら ',''],['hint','c-exec'],['）。','']],
+    [['TARGET  : ','c-key'],[FLOORS+' ホスト先の ',''],['/root/flag.txt','c-exec']],
+    [['RULE    : ','c-dir'],['戦闘中は手札のコマンドのみ実行可能。オプションで強化せよ。','']],
+    [['WARNING : ','k-atk'],['倒れれば接続ロスト。最初からやり直し。','']],
+    [['','']],
+    [['$ ls','c-exec'],[' と ',''],['$ cat README','c-exec'],[' で探索を開始せよ。','']],
     [['','']]
   ].concat(motd());
 }
 function status(){
-  return {user:USER,host:G.host.name,floor:G.floor,floors:FLOORS,hp:G.hp,maxhp:G.maxhp,atk:G.atk,lv:G.lv,sudo:G.sudo,shield:G.shield,
+  const C=G.C;
+  return {user:USER,host:G.host.name,floor:G.floor,floors:FLOORS,hp:G.hp,maxhp:G.maxhp,str:G.str,deck:G.deck.length,
+          combat:!!C,cpu:C?C.cpu:0,cpuMax:CPU,block:C?C.block:0,turn:C?C.turn:0,reward:!!G.reward,maint:G.maint,cr:G.cr,shop:!!G.cwd.shop,
           turns:G.turns,kills:G.kills,cwd:disp(G.cwd),over:G.over,won:G.won,seed:G.seed,next:G.host.next,oomIn:G.host.oom?0:G.host.oomAt-G.host.turns};
 }
-return {exec,complete,status,intro,idle,_G:G};
+function battle(){   // 戦闘ステージ用。戦闘中でなければ null
+  const C=G.C; if(!C) return null;
+  return {turn:C.turn,cpu:C.cpu,cpuMax:CPU,block:C.block,foes:here().map(pr=>pr.hidden?{hidden:true,key:'hidden'}:
+    {key:String(pr.pid),name:pr.name,pid:pr.pid,hp:pr.hp,maxhp:pr.maxhp,intent:intentText(pr),atk:intent(pr).t==='a',block:pr.block,vuln:pr.vulnT,weak:pr.weakT,boss:!!pr.def.boss})};
+}
+return {exec,complete,status,intro,idle,battle,_G:G};
 }
 </script>
 
@@ -1248,10 +1741,157 @@ function renderPrompt(){
   ps1.textContent='';
   promptSegs().forEach(s=>ps1.appendChild(el('span',s[1],s[0])));
 }
+/* ---------- 戦闘ステージ（画面上部のアスキーアート） ---------- */
+const ART={
+bug:String.raw`
+ \   \     .-----.     /   /
+  \   \   / @   @ \   /   /
+---\   \_|  @   @  |_/   /---
+    '--._|  \vvv/  |_.--'
+---/   / |  /^^^\  | \   \---
+  /   /   \_______/   \   \
+ /   /    /  | |  \    \   \
+`,
+worm:String.raw`
+         .---------.
+        /  .-----.  \
+       |  / vvvvv \  |
+       | | >     < | |
+       |  \ ^^^^^ /  |
+        \  '-----'  /
+      .--'         /
+     /     .------'
+    |     /      ___
+     \    '-----'   '.
+~~~~~~'-.._______..-'~~~~~
+`,
+zombie:String.raw`
+        .-'''''-.
+       /  _   _  \
+  .   |  (X) (.)  |   .
+ /|   |     A     |   |\
+| |    \ |+|+|+| /    | |
+ \ \    '-.___.-'    / /
+  \ '--.__|   |__.--' /
+   '--.   defunct  .--'
+       |    |    |
+       |____|____|
+`,
+forkbomb:String.raw`
+       \   |   /
+     '.  \ | /  .'
+    ---   -*-   ---
+           ,'
+       .---'---.
+     .'  \   /  '.
+    /   ( o o )   \
+   |  :(){:|:&};:  |
+    \   \VVVVV/   /
+     '.         .'
+       '-.....-'
+`,
+daemon:String.raw`
+  /\               /\
+ /  \             /  \
+ \   \  _______  /   /
+  \   '-'     '-'   /
+   |   __     __   |
+   |   \o\   /o/   |
+   |       V       |
+   |  \VVVVVVVVV/  |
+    \  \^^^^^^^/  /
+     '-._______.-'
+`,
+oom_killer:String.raw`
+        .-----.          ____
+      .'       '.       /    \
+     /   .---.   \     |      \
+    |   / x x \   |    |
+    |   \  ^  /   |    |
+     \   |||||   /     |
+     /'.  '-'  .'\     |
+    /   '-----'   \    |
+   /     OUT OF    \   |
+  /      MEMORY     \  |
+ '-------------------' |
+`,
+rootkit:String.raw`
+            _.-=========-._
+         .-'    R O O T    '-.
+       .'    .--.     .--.    '.
+      /     / ## \   / ## \     \
+     |      \ ## /   \ ## /      |
+     |       '--'  A  '--'       |
+      \     |VVVVVVVVVVVVV|     /
+   /\  '.   |^^^^^^^^^^^^^|   .'  /\
+  /  \    '-._____________.-'    /  \
+ / /\ \   /    [ uid=0 ]    \   / /\ \
+/_/  \_\_/___________________\_/_/  \_\
+`,
+hidden:String.raw`
+   .      .        .      .
+      .                 .
+          .--.  .--.
+   .     ( @  )( @  )     .
+          '--'  '--'
+      .        ^^       .
+   .      .        .      .
+`
+};
+function artText(name){
+  const a=(ART[name]||ART.hidden).replace(/^\n/,'').replace(/\n$/,'').split('\n');
+  const w=Math.max(...a.map(x=>x.length));
+  return a.map(x=>x.padEnd(w)).join('\n');
+}
+const stage=$('stage'), foesEl=$('foes'), stageL=$('stage-l'), stageR=$('stage-r');
+let prevFoes=new Map(), prevKills=0, stageTimer=null, replaying=false;
+function hpBar(hp,max){ const n=12, on=Math.max(hp>0?1:0,Math.round(hp/max*n)); return '['+'#'.repeat(on)+'-'.repeat(n-on)+'] '+hp+'/'+max; }
+function foeCard(f,cls){
+  const d=el('div','foe'+(cls?' '+cls:'')+(f.boss?' boss':'')+(f.atk&&cls!=='dead'?' atk':'')); d.dataset.name=f.hidden?'hidden':f.name;
+  const art=artText(f.hidden?'hidden':f.name), pre=el('pre','art',art);
+  pre.style.setProperty('--rows',art.split('\n').length);
+  d.appendChild(pre);
+  if(f.hidden){
+    d.appendChild(el('div','foe-name','???'));
+    d.appendChild(el('div','foe-hp','[????????????]'));
+    d.appendChild(el('div','foe-intent','> PID 不明。/proc を調べる'));
+    d.appendChild(el('div','foe-st',' '));
+    return d;
+  }
+  d.appendChild(el('div','foe-name',f.name+'['+f.pid+']'));
+  if(cls==='dead'){ d.appendChild(el('div','foe-hp','[ terminated ]')); d.appendChild(el('div','foe-intent',' ')); d.appendChild(el('div','foe-st',' ')); return d; }
+  d.appendChild(el('div','foe-hp',hpBar(f.hp,f.maxhp)));
+  d.appendChild(el('div','foe-intent'+(f.atk?' atk':''),'> '+f.intent));
+  const st=[]; if(f.block) st.push('ガード '+f.block); if(f.vuln) st.push('脆弱 '+f.vuln); if(f.weak) st.push('弱体 '+f.weak);
+  d.appendChild(el('div','foe-st',st.join(' / ')||' '));
+  return d;
+}
+function renderStage(){
+  const b=game.battle(), s=game.status();
+  clearTimeout(stageTimer);
+  const cur=new Map(); if(b) b.foes.forEach(f=>cur.set(f.key,f));
+  const dead=(!replaying&&s.kills>prevKills)?[...prevFoes.values()].filter(f=>!f.hidden&&!cur.has(f.key)):[];
+  prevKills=s.kills;
+  const show=!!b||dead.length>0, was=!stage.hidden;
+  stage.hidden=!show;
+  foesEl.textContent='';
+  if(show){
+    stageL.textContent=b?'── BATTLE ──  turn '+b.turn:'── BATTLE ──  終了';
+    stageR.textContent=b?'CPU '+'●'.repeat(b.cpu)+'○'.repeat(Math.max(0,b.cpuMax-b.cpu))+'   BLOCK '+b.block:'';
+    const n=(b?b.foes.length:0)+dead.length;
+    stage.dataset.n=String(Math.min(4,n));
+    if(b) b.foes.forEach(f=>{ const p=prevFoes.get(f.key); foesEl.appendChild(foeCard(f,!replaying&&p&&!f.hidden&&p.hp>f.hp?'hurt':'')); });
+    dead.forEach(f=>foesEl.appendChild(foeCard(f,'dead')));
+    if(dead.length) stageTimer=setTimeout(renderStage,900);
+  }
+  prevFoes=cur;
+  if(show!==was) scrollEnd();
+}
+
 function renderStatus(){
   const s=game.status();
   statusEl.textContent='';
-  statusEl.appendChild(el('span','host',s.floor+'F '+s.host));
+  statusEl.appendChild(el('span','host'+(s.combat?' fight':''),s.floor+'F '+s.host));
   const hp=el('span','cell'); hp.appendChild(el('span','k','HP'));
   const cells=10, on=Math.max(s.hp>0?1:0,Math.round(s.hp/s.maxhp*cells));
   const bar=el('span','hpbar'+(s.hp/s.maxhp<=0.3?' low':s.hp/s.maxhp<=0.6?' mid':''));
@@ -1259,13 +1899,17 @@ function renderStatus(){
   hp.appendChild(bar); hp.appendChild(document.createTextNode(s.hp+'/'+s.maxhp));
   statusEl.appendChild(hp);
   const add=(k,v,cls)=>{ const c=el('span','cell'+(cls?' '+cls:'')); c.appendChild(el('span','k',k)); c.appendChild(document.createTextNode(v)); statusEl.appendChild(c); };
-  add('ATK',s.atk); add('Lv',s.lv); add('sudo',s.sudo);
-  if(s.shield>0) add('FW',s.shield,'good');
+  if(s.combat){ add('CPU','●'.repeat(s.cpu)+'○'.repeat(Math.max(0,s.cpuMax-s.cpu)),'warn'); add('BLOCK',s.block,s.block?'good':''); }
+  add('DECK',s.deck);
+  add('CR',s.cr,s.shop?'warn':'');
+  if(s.str) add('攻撃','+'+s.str);
+  if(!s.combat&&s.reward) add('戦利品','apt install','warn');
+  if(!s.combat&&s.maint) add('手入れ','1 回可','good');
   if(!s.over&&s.oomIn>0&&s.oomIn<=12) add('OOM まで',s.oomIn,'warn');
-  const r=el('span','cell right',s.over?(s.won?'CLEAR':'GAME OVER')+' · reboot で再開':s.turns+' ターン'+(s.next?' · 次 '+s.next:' · 最深部'));
+  const r=el('span','cell right',s.over?(s.won?'CLEAR':'GAME OVER')+' · reboot で再開':s.combat?'戦闘 ターン '+s.turn:s.turns+' ターン'+(s.next?' · 次 '+s.next:' · 最深部'));
   statusEl.appendChild(r);
   seedEl.textContent='seed '+s.seed;
-  document.title='/dev/dungeon';
+  renderStage();
 }
 function scrollEnd(){ screen.scrollTop=screen.scrollHeight; }
 function flash(){ screen.classList.remove('hit'); void screen.offsetWidth; screen.classList.add('hit'); }
@@ -1273,9 +1917,9 @@ function flash(){ screen.classList.remove('hit'); void screen.offsetWidth; scree
 function saveBest(){
   const s=game.status(); if(!s.over) return null;
   try{
-    const b=JSON.parse(localStorage.getItem('devdungeon.best')||'{}');
+    const b=JSON.parse(localStorage.getItem('deckd.best')||'{}');
     const nb={floor:Math.max(b.floor||0,s.floor),wins:(b.wins||0)+(s.won?1:0)};
-    localStorage.setItem('devdungeon.best',JSON.stringify(nb));
+    localStorage.setItem('deckd.best',JSON.stringify(nb));
     return nb;
   }catch(e){ return null; }
 }
@@ -1292,10 +1936,10 @@ function armIdle(){   // 60秒入力がなければヒントを1段階出す
 function boot(s,replay){
   seed=(s===null||s===undefined)?newSeed():s>>>0;
   game=createGame(seed);
-  log=[]; out.textContent='';
+  log=[]; out.textContent=''; prevFoes=new Map(); prevKills=0;
   game.intro().forEach(printLine);
   renderPrompt(); renderStatus();
-  (replay||[]).forEach(c=>submit(c,true));
+  replaying=true; (replay||[]).forEach(c=>submit(c,true)); replaying=false; renderStage();
   scrollEnd(); armIdle();
 }
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>~/bin/deckd</title>
+<title>cd ~/deckd/dungeon</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+1+Code:wght@400;600&display=swap" rel="stylesheet">
@@ -40,6 +40,7 @@ body{
   margin:0;font-family:var(--display);font-weight:400;font-size:18px;letter-spacing:.04em;color:var(--amber);
 }
 .strip p{margin:0;color:var(--dim);font-size:12px}
+.strip p.tip{line-height:1.45}
 .strip .seed{margin-left:auto;font-variant-numeric:tabular-nums}
 
 #screen{
@@ -205,8 +206,8 @@ body{
 </head>
 <body>
 <header class="strip">
-  <h1>~/bin/deckd</h1>
-  <p class="tip">// 引いたコマンドが、お前の武器だ。</p>
+  <h1>cd ~/deckd/dungeon</h1>
+  <p class="tip"># 暴走サーバー群を突破し、core05 の /root/flag.txt を読め。<br># 引いたコマンドを武器に、鍵（.pem）を探し出せ。</p>
   <p class="seed" id="seed"></p>
 </header>
 
@@ -462,6 +463,53 @@ function scriptSpec(R,effect,clean,n){
 }
 
 /* ---------- 計画 ---------- */
+// 1 階の / にある README の中身。タイトルの cd ~/deckd/dungeon を打ったときにも出す
+function readmeLines(core){ return [
+  '============================================================',
+  ' cd ~/deckd/dungeon',
+  ' # 暴走サーバー群を突破し、'+core+' の /root/flag.txt を読め。',
+  ' # 引いたコマンドを武器に、鍵（.pem）を探し出せ。',
+  '============================================================',
+  '[MISSION]',
+  '暴走したサーバー群へ侵入し、最深部 '+core+' の /root/flag.txt を読め。',
+  '倒れればセッション切断。最初からやり直しだ。',
+  '',
+  '[EXPLORE] 探索（いつでも実行可能）',
+  '  ls / ls -a / ls -l    周囲を確認する（隠しファイルは -a）',
+  '  cd <dir>              移動する。敵がいれば即座に戦闘へ移行',
+  '  cat <file>            中身を読む（スクリプトは実行前に確認推奨）',
+  '  ps / ps aux           敵プロセスと次の行動（意図）/ ホスト全体の敵と居場所',
+  '  ./<script>.sh         スクリプトを実行（戦闘中でも CPU 消費なし）',
+  '  mv <file> ~           ホームへ退避（次のホストへ持ち越し可能）',
+  '  ssh <host>            鍵 <host>.pem を入手済みなら次のホストへ',
+  '  grep key /var/log/syslog    鍵のありかはログを漁れ',
+  '  grep -r key /var/log        ログは 1 つとは限らない。まとめて探す',
+  '',
+  '[COMBAT] 戦闘（~/bin = デッキ）',
+  '  毎ターン 5 枚ドロー / CPU 上限 3。手札のコマンドのみ実行可能。',
+  '  kill <PID>            手札のコマンドを撃つ（敵 1 体なら PID 省略可）',
+  '  nice | kill <PID>     パイプ（1ターン1回）：右側のコストを -1',
+  '  end                   ターン終了（敵が行動し、次の 5 枚を引く）',
+  '  hand / deck           現在の手札と状況 / デッキ全体を確認',
+  '  cd <dir>              強制離脱（CPU 1。攻撃態勢の敵から被弾・戦利品なし）',
+  '',
+  '[PROCESS] 敵の見分け方（ps の STAT）',
+  '  R 同じ場所 / S 別の場所 / Z -9 の付かない kill 系に強い',
+  '  2 文字目は修飾（N < l s）。意味は cat /proc/<PID>/status の Flags',
+  '',
+  '[UPGRADE] 強化・ビルド',
+  '  ・撃破報酬: apt install で新コマンドを 1 つ獲得',
+  '  ・オプション: 拡張子 .1（man ページ）を cat すると習得（例: kill -9）',
+  '  ・ホスト到着ボーナス（各ホスト 1 回・どれか 1 つ無料）: sleep / apt upgrade / apt remove',
+  '',
+  '[MIRROR] 闇市場（ショップ）',
+  '  ・各ホストに mirror ディレクトリが存在（grep mirror /var/log/syslog）',
+  '  ・敵の撃破や wallet.dat の cat でクレジット (cr) を獲得',
+  '  ・mirror 内では cr を消費して apt install / upgrade / remove が可能',
+  '  ・apt list で在庫と価格を確認',
+  '',
+  '------------------------------------------------------------',
+  '> まずは `grep key /var/log/syslog` か `ls -a` で足掛かりを探せ。']; }
 function planFloor(seed,n,attempt){ return makePlan(seed,n,attempt,false); }
 // 最小構成: 鍵パズル 0 点（syslog・plain・番人なし）、修飾なし、cron なし、抽選の道具と前任者のメモなし、回復保証ぶんの clean な potion、apt ミラーあり。
 // 敵は 1 階が bug 3 体、2 階以降は 2 + n 体を 1 部屋 1 体ずつ。全員 worm から始めて、脅威の合計が B_LO × B(n) に届くまで 1 体ずつその階で最も脅威の高い種に替える
@@ -591,50 +639,7 @@ function makePlan(seed,n,attempt,min){
       '  flag.txt は rootkit が生きている限り読めない。']});
   }
   if(n===1){
-    addFile(root,{name:'README',kind:'text',size:I.ri(40,4000),lines:[
-      '============================================================',
-      ' ~/bin/deckd  // 引いたコマンドが、お前の武器だ。',
-      '============================================================',
-      '[MISSION]',
-      '暴走したサーバー群へ侵入し、最深部 '+HOSTS[FLOORS-1].name+' の /root/flag.txt を読め。',
-      '倒れればセッション切断。最初からやり直しだ。',
-      '',
-      '[EXPLORE] 探索（いつでも実行可能）',
-      '  ls / ls -a / ls -l    周囲を確認する（隠しファイルは -a）',
-      '  cd <dir>              移動する。敵がいれば即座に戦闘へ移行',
-      '  cat <file>            中身を読む（スクリプトは実行前に確認推奨）',
-      '  ps / ps aux           敵プロセスと次の行動（意図）/ ホスト全体の敵と居場所',
-      '  ./<script>.sh         スクリプトを実行（戦闘中でも CPU 消費なし）',
-      '  mv <file> ~           ホームへ退避（次のホストへ持ち越し可能）',
-      '  ssh <host>            鍵 <host>.pem を入手済みなら次のホストへ',
-      '  grep key /var/log/syslog    鍵のありかはログを漁れ',
-      '  grep -r key /var/log        ログは 1 つとは限らない。まとめて探す',
-      '',
-      '[COMBAT] 戦闘（~/bin = デッキ）',
-      '  毎ターン 5 枚ドロー / CPU 上限 3。手札のコマンドのみ実行可能。',
-      '  kill <PID>            手札のコマンドを撃つ（敵 1 体なら PID 省略可）',
-      '  nice | kill <PID>     パイプ（1ターン1回）：右側のコストを -1',
-      '  end                   ターン終了（敵が行動し、次の 5 枚を引く）',
-      '  hand / deck           現在の手札と状況 / デッキ全体を確認',
-      '  cd <dir>              強制離脱（CPU 1。攻撃態勢の敵から被弾・戦利品なし）',
-      '',
-      '[PROCESS] 敵の見分け方（ps の STAT）',
-      '  R 同じ場所 / S 別の場所 / Z -9 の付かない kill 系に強い',
-      '  2 文字目は修飾（N < l s）。意味は cat /proc/<PID>/status の Flags',
-      '',
-      '[UPGRADE] 強化・ビルド',
-      '  ・撃破報酬: apt install で新コマンドを 1 つ獲得',
-      '  ・オプション: 拡張子 .1（man ページ）を cat すると習得（例: kill -9）',
-      '  ・ホスト到着ボーナス（各ホスト 1 回・どれか 1 つ無料）: sleep / apt upgrade / apt remove',
-      '',
-      '[MIRROR] 闇市場（ショップ）',
-      '  ・各ホストに mirror ディレクトリが存在（grep mirror /var/log/syslog）',
-      '  ・敵の撃破や wallet.dat の cat でクレジット (cr) を獲得',
-      '  ・mirror 内では cr を消費して apt install / upgrade / remove が可能',
-      '  ・apt list で在庫と価格を確認',
-      '',
-      '------------------------------------------------------------',
-      '> まずは `grep key /var/log/syslog` か `ls -a` で足掛かりを探せ。']});
+    addFile(root,{name:'README',kind:'text',size:I.ri(40,4000),lines:readmeLines(HOSTS[FLOORS-1].name)});
   }
 
   // 7. apt ミラー: 親は深さ 2 以下の部屋（/var/log と /etc/cron.d を除く）。部屋に数えない。品ぞろえはカード 5 種とスクリプト 2 種
@@ -817,7 +822,7 @@ function genPlan(seed,n){
 }
 
 return {GEN_VERSION,USER,FLOORS,MAX_ATTEMPTS,BAND_TRIES,hash32,makeRng,stream,hostList,isRoom,SPECIES,spawnWeight,hpOf,bonusOf,movesOf,AFFIX,AFFIX_P,CRON,LOOT,MAN_W,ARCHIVE_LOOT,HEAL,HEAL_MIN,SHOP_W,PRICE,ITEM_PRICE,SPLIT_W,
-        ROLES,ROLE_NOISE_P,COMBOS,KEY_POINTS,AMBUSH_MAX,ROUTE_LINE,TIPS,DMG,BLK,LEAK,RES,roomThreat,roomsThreat,floorThreat,T_REF,BUDGET_K,B_LO,B_HI,B,healOf,planFloor,validatePlan,fallbackPlan,genPlan};
+        ROLES,ROLE_NOISE_P,COMBOS,KEY_POINTS,AMBUSH_MAX,ROUTE_LINE,TIPS,DMG,BLK,LEAK,RES,roomThreat,roomsThreat,floorThreat,T_REF,BUDGET_K,B_LO,B_HI,B,healOf,readmeLines,planFloor,validatePlan,fallbackPlan,genPlan};
 })();
 
 function createGame(seed,options){
@@ -1748,6 +1753,10 @@ const CMDS={
     if(t===undefined) t='~';
     if(t==='-'){ if(!G.prev||!pathParts(G.prev).length&&G.prev!==G.host.root){ err('bash: cd: OLDPWD が設定されていません'); return fail(); } t=pathStr(G.prev); p(t); }
     const parts=norm(t);
+    if(parts.join('/')==='home/'+USER+'/deckd/dungeon'){   // タイトルのコマンド。移動せずに README を開く。ターンも CPU も使わず、戦闘中でも逃走にならない
+      GEN.readmeLines(HOSTS[FLOORS-1].name).forEach(l=>{ if(l.includes('`')) pseg(l.split('`').map((x,i)=>[x,i%2?'c-exec':''])); else p(l); });
+      return;
+    }
     if(parts[0]==='proc'){ err('bash: cd: '+t+': 仮想ファイルシステムには入れない（ls /proc と cat /proc/<PID>/status は使える）'); return fail(); }
     if(isBin(parts)){ err('bash: cd: '+t+': ここはデッキ置き場。中身は ls ~/bin か deck で見られる'); return fail(); }
     const r=walk(parts);
@@ -2266,8 +2275,9 @@ genFloor(1);
 
 function intro(){
   return [
-    [['~/bin/deckd','banner']],
-    [['// 引いたコマンドが、お前の武器だ。','dim']],
+    [['cd ~/deckd/dungeon','banner']],
+    [['# 暴走サーバー群を突破し、'+HOSTS[FLOORS-1].name+' の /root/flag.txt を読め。','dim']],
+    [['# 引いたコマンドを武器に、鍵（.pem）を探し出せ。','dim']],
     [['','']],
     [['TARGET  : ','c-key'],[FLOORS+' ホスト先の ',''],['/root/flag.txt','c-exec']],
     [['RULE    : ','c-dir'],['戦闘中は手札のコマンドのみ実行可能。オプションで強化せよ。','']],

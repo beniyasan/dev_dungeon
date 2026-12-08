@@ -483,6 +483,12 @@ if(mode==='unit'){
     ok('gdb でとどめを刺した l は分裂しない',a.here().length===0,a.here().length); }
   { const g=createGame(1); const m=text(g.exec('man gdb'))+text(g.exec('man nohup'));
     ok('man: gdb と nohup のページが出る',m.includes('GDB(1)')&&m.includes('-p')&&m.includes('NOHUP(1)'),m.slice(0,80)); }
+  // --- タイトルの cd ~/deckd/dungeon
+  { const g=createGame(7), G=g._G, cwd=G.cwd, t0=G.turns; const r=text(g.exec('cd ~/deckd/dungeon'));
+    ok('cd ~/deckd/dungeon: 移動せず、ターンも進めずに README を出す',r.includes('[MISSION]')&&r.includes('# 引いたコマンドを武器に')&&G.cwd===cwd&&G.turns===t0,r.slice(0,60));
+    ok('cd ~/deckd/dungeon: 1 階の README と同じ中身',JSON.stringify(G.host.root.children.find(c=>c.name==='README').lines)===JSON.stringify(createGame.gen.readmeLines('core05'))); }
+  { const a=arena(3,[{species:'daemon'}]); a.ex('cd '+a.room); hand(a.G,['kill']); const cpu=a.G.C.cpu, hp=a.G.hp; a.ex('cd /home/'+createGame.gen.USER+'/deckd/dungeon/');
+    ok('cd ~/deckd/dungeon: 戦闘中でも逃走にならず、CPU も使わない',!!a.G.C&&a.G.C.cpu===cpu&&a.G.hp===hp); }
   // --- 回復保証、PID、版の表示、計画の公開
   { let bad=0, pidBad=0;
     for(let s=1;s<=200;s++) for(let n=1;n<=5;n++){ const P=createGame.plan(s,n).plan; if(n>=2&&(P.budget.heal<GEN.HEAL_MIN||GEN.healOf(P)!==P.budget.heal)) bad++; if(P.procs.some(x=>x.pid<300||x.pid>9899)) pidBad++; }

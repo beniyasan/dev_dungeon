@@ -249,7 +249,7 @@ body{
    ============================================================ */
 const GEN=(()=>{
 'use strict';
-const GEN_VERSION=3;   // 生成ロジックを変えたら 1 上げる。版が違えば同じシードでも別のダンジョン（2 は自由入力版が使った）
+const GEN_VERSION=4;   // 生成ロジックを変えたら 1 上げる。版が違えば同じシードでも別のダンジョン（2 は自由入力版、3 は iptables・gdb・tee・nohup を足す前の版が使った）
 const USER='user', FLOORS=5, MAX_ATTEMPTS=20, BAND_TRIES=30;
 function hash32(...xs){   // FNV-1a のあと fmix32 で仕上げる
   let h=0x811c9dc5;
@@ -295,7 +295,7 @@ const bonusOf=(sp,n)=>isBoss(sp)?0:Math.floor((n-1)/2);   // 攻撃値の階補�
 const AFFIX={
   N:  {minFloor:2, weight:3, name:'低優先度',           info:'動きが鈍い。攻撃のあと、次の 1 回は様子を見る。その回は守らず攻めろ。'},
   '<':{minFloor:2, weight:2, name:'高優先度',           info:'戦闘が始まると、こちらより先に 1 回動く。入る前に firewall.sh を仕込むか、HP を整えておけ。'},
-  l:  {minFloor:3, weight:2, name:'マルチスレッド',     info:'-9 の付かない kill 系でとどめを刺すと 2 つに分裂する。-9 か xargs、bomb.sh なら分裂しない。'},
+  l:  {minFloor:3, weight:2, name:'マルチスレッド',     info:'-9 の付かない kill 系でとどめを刺すと 2 つに分裂する。-9 の付いた kill 系か、kill 系でないコマンド（xargs・iptables・gdb）、bomb.sh なら分裂しない。'},
   s:  {minFloor:4, weight:1, name:'セッションリーダー', info:'同じ場所のほかのプロセスの攻撃を +2 する。先に倒せば、残りは 1 回動きを止める。'}
 };
 const AFFIX_P=n=>Math.min(0.6,0.15*(n-1));   // 修飾の付与確率（1 階は 0）
@@ -307,12 +307,12 @@ function movesOf(sp,affix){   // 修飾 N は攻撃の直後に様子見を挟�
 // cron 湧き（鍵の部屋への増援）: 3・4 階に確率 chance で 1 ホスト 1 個。ファイルが /etc/cron.d にある限り、鍵の部屋に every ターンごとに 1 体
 const CRON={minFloor:3, maxFloor:4, chance:0.35, species:['bug','worm'], every:{bug:8,worm:10}};
 const LOOT={potion:3,coin:2,bomb:2,firewall:2,patch:1,man:3,archive:1};                  // 道具の重み
-const MAN_W={kill:3,nice:2,strace:1,pkill:1,killall:1,ulimit:1,renice:1,top:1,xargs:1,watch:1};   // man ページのコマンドの重み
+const MAN_W={kill:3,nice:2,strace:1,pkill:1,killall:1,ulimit:1,renice:1,top:1,xargs:1,watch:1,iptables:1,gdb:1,tee:1};   // man ページのコマンドの重み
 const ARCHIVE_LOOT={potion:2,bomb:1,firewall:1,patch:1,elixir:1};                        // アーカイブの中身の重み
 const HEAL={potion:12,elixir:25}, HEAL_MIN=12;                                           // 回復保証（2 階以降）で数える回復量と下限
 // apt ミラー（ショップ）。単位はクレジット (cr)
-const SHOP_W={kill:3,nice:3,pkill:4,renice:4,strace:4,top:5,killall:5,ulimit:5,xargs:5,'!!':4,watch:3,sudo:3};
-const PRICE={kill:30,nice:30,pkill:30,renice:35,strace:35,top:40,killall:55,ulimit:55,xargs:55,'!!':60,watch:100,sudo:95};
+const SHOP_W={kill:3,nice:3,pkill:4,renice:4,strace:4,top:5,killall:5,ulimit:5,xargs:5,'!!':4,watch:3,sudo:3,iptables:4,gdb:4,tee:4,nohup:3};
+const PRICE={kill:30,nice:30,pkill:30,renice:35,strace:35,top:40,killall:55,ulimit:55,xargs:55,'!!':60,watch:100,sudo:95,iptables:55,gdb:60,tee:40,nohup:95};
 const ITEM_PRICE={potion:30,firewall:35,bomb:40,elixir:75};
 // 鍵パズル: 手がかり syslog / otherlog × 隠し方 plain / hidden / archive × 番人 none / ambush / keeper の 14 通り（keeper は隠し方 plain に限る）
 const PTS={syslog:0,otherlog:1,plain:0,hidden:1,archive:1,none:0,ambush:1,keeper:2};
@@ -868,11 +868,15 @@ const CARDS={
   top:    {type:'skl',cost:0,target:false,opt:'-b',  man:'プロセスの状況を表示する',optman:'バッチモードで一気に出力する', desc:u=>'カードを '+(u?3:2)+' 枚引く'},
   watch:  {type:'pow',cost:2,target:false,opt:'-n1', man:'コマンドを定期的に実行する',optman:'1 秒ごとに実行する', desc:u=>'この戦闘のあいだ、毎ターン開始時にランダムな敵へ '+(u?5:3)+' ダメージ'},
   sudo:   {type:'skl',cost:1,prefix:true, opt:'-n',  man:'root としてコマンドを実行する',optman:'パスワードを聞かない（コスト 0 になる）', desc:u=>'直後に書いたコマンドの効果が 2 倍。使うと廃棄'+(u?'。コスト 0':'')},
+  iptables:{type:'atk',cost:1,target:true,opt:'-I',  man:'パケットフィルタのルールを設定する',optman:'ルールを先頭に挿入する', desc:(u,s)=>'いまのブロック'+(u?'の 1.5 倍':'')+'と同じダメージ'+(s?'（+'+s+'）':'')+'。ブロックは減らない'},
+  gdb:    {type:'atk',cost:1,target:true, opt:'-p',  man:'プロセスをデバッガで調べる',optman:'動作中のプロセスにアタッチする', desc:(u,s)=>((u?8:5)+s)+' ダメージ。対象が脆弱なら +'+(u?8:5)+'、弱体ならさらに +'+(u?8:5)},
+  tee:    {type:'skl',cost:1,target:true, opt:'-a',  man:'標準入力を標準出力とファイルの両方に書き出す',optman:'上書きせずに追記する', desc:u=>'対象の脆弱と弱体を '+(u?2:1)+' ターン延ばし、ほかの敵全員にも写す'},
+  nohup:  {type:'pow',cost:2,target:false,opt:null,  man:'ハングアップを無視してコマンドを走らせ続ける', desc:()=>'この戦闘のあいだ、残ったブロックを次のターンに持ち越す'},
   '!!':   {type:'skl',cost:1,target:false,opt:null,  man:'直前のコマンドを繰り返す（bash の履歴展開）', desc:()=>'このターン直前に使ったコマンドをもう一度（対象も sudo の効果も同じ）'},
   core:   {type:'curse',cost:1,opt:null, man:'異常終了したプロセスのメモリダンプ', desc:()=>'実行できないゴミ。rm core で廃棄できる（CPU 1）'}
 };
 const CARD_CLS={atk:'k-atk',skl:'k-skl',pow:'k-pow',curse:'k-curse'};
-const POOL=[['kill',6],['nice',6],['pkill',6],['renice',5],['strace',5],['top',5],['killall',3],['ulimit',3],['xargs',3],['!!',3],['watch',1.5],['sudo',1.5]];
+const POOL=[['kill',6],['nice',6],['pkill',6],['renice',5],['strace',5],['top',5],['killall',3],['ulimit',3],['xargs',3],['!!',3],['watch',1.5],['sudo',1.5],['iptables',3],['gdb',3],['tee',3],['nohup',1.5]];
 const HAND=5, CPU=3;
 // apt ミラー（ショップ）の値段。単位はクレジット (cr)
 const ITEM_NOTE={potion:'HP を 12 回復するスクリプト',firewall:'ブロックを張るスクリプト',bomb:'その場の敵全体に 12 ダメージのスクリプト',elixir:'HP を全回復するスクリプト'};
@@ -1157,7 +1161,7 @@ function killProc(pr,soft){
   }
   if(hasAffix(pr,'l')&&soft){   // -9 の付かない kill 系でとどめを刺すと 2 つのスレッドに分かれる
     const hp=Math.ceil(pr.maxhp/3), a=[0,1].map(()=>spawn(pr.name,pr.dir,{hp,maxhp:hp,aware:true,mi:pr.mi,half:true,born:true}));
-    ev(tag(pr)+' は 2 つのスレッドに分かれた → '+a.map(tag).join(', ')+'（-9 の付いた kill 系か xargs でとどめを刺せば分かれない）','bad');
+    ev(tag(pr)+' は 2 つのスレッドに分かれた → '+a.map(tag).join(', ')+'（-9 の付いた kill 系か、xargs・iptables・gdb でとどめを刺せば分かれない）','bad');
   }
   if(pr.born) return;
   if(pr.drop){ const f=spawnSpec(pr.dir,pr.drop); ev('何かを落とした: '+f.name,'warn'); }
@@ -1199,7 +1203,7 @@ function worldTick(){
 }
 
 function startCombat(){
-  const C=G.C={turn:0,cpu:0,block:0,pre:G.preblock,draw:shuffle(G.deck.slice()),hand:[],disc:[],exh:[],watch:0,last:null,pipeUsed:false,killed:0};
+  const C=G.C={turn:0,cpu:0,block:0,pre:G.preblock,draw:shuffle(G.deck.slice()),hand:[],disc:[],exh:[],watch:0,keep:false,last:null,pipeUsed:false,killed:0};
   G.preblock=0;
   here().forEach(p=>{ p.aware=true; });
   ev('');
@@ -1226,7 +1230,7 @@ function drawCards(n){
 }
 function newTurn(){
   const C=G.C;
-  C.turn++; C.cpu=CPU; C.block=C.pre||0; C.pre=0; C.pipeUsed=false; C.last=null;
+  C.turn++; C.cpu=CPU; C.block=(C.keep?C.block:0)+(C.pre||0); C.pre=0; C.pipeUsed=false; C.last=null;
   if(C.watch>0){
     const vs=visible();
     if(vs.length){ ev('watch が発動した。','dim'); hit(pick(vs),C.watch,false); }
@@ -1351,6 +1355,17 @@ function runCard(cmd,up,target,m,args){
     case 'strace': { const t=live(target); if(!t) return gone(); if(t.hidden){ t.hidden=false; ev(t.name+' の隠蔽が剥がれた。もう ps にも映る。','warn'); } t.vulnT=Math.max(t.vulnT,(up?3:2)*m); ev(tag(t)+' の動きを丸裸にした。'+t.vulnT+' ターンのあいだ被ダメージ 1.5 倍。','good'); break; }
     case 'top':   { const n=drawCards((up?3:2)*m); ev('カードを '+n+' 枚引いた。','good'); break; }
     case 'watch': { C.watch+=(up?5:3)*m; ev('watch を常駐させた。毎ターン開始時にランダムな敵へ '+C.watch+' ダメージ。','good'); break; }
+    case 'iptables': { const t=live(target); if(!t) return gone(); hit(t,(Math.floor(C.block*(up?1.5:1))+S)*m,false); break; }
+    case 'gdb': { const t=live(target); if(!t) return gone(); const b=up?8:5; hit(t,(b+(t.vulnT>0?b:0)+(t.weakT>0?b:0)+S)*m,false); break; }
+    case 'tee': {
+      const t=live(target); if(!t) return gone();
+      if(!(t.vulnT>0||t.weakT>0)) return ev('tee: '+tag(t)+' には脆弱も弱体も付いていない。写すものがなかった。','dim');
+      const n=(up?2:1)*m; if(t.vulnT>0) t.vulnT+=n; if(t.weakT>0) t.weakT+=n;
+      const os=here().filter(x=>x!==t);
+      os.forEach(x=>{ if(t.vulnT>0) x.vulnT=Math.max(x.vulnT,t.vulnT); if(t.weakT>0){ x.weakN=Math.max(x.weakN,t.weakN); x.weakT=Math.max(x.weakT,t.weakT); } });
+      ev(tag(t)+' の'+[t.vulnT>0?'脆弱 '+t.vulnT:'',t.weakT>0?'弱体 '+t.weakT:''].filter(Boolean).join('・')+'（'+n+' ターン延長）'+(os.length?'を、ほかの '+os.length+' 体にも写した。':'。'),'good'); break;
+    }
+    case 'nohup': { C.keep=true; ev('nohup を常駐させた。残ったブロックは次のターンに持ち越される。','good'); break; }
     case '!!': {
       const L=C.last; if(!L) return ev('!!: 繰り返すコマンドがない。','dim');
       ev('!! → '+(L.m>1?'sudo ':'')+L.cmd+(L.up&&CARDS[L.cmd].opt?' '+CARDS[L.cmd].opt:''),'dim');
@@ -1443,11 +1458,12 @@ function hintSegs(level){
   nextHint()[level>=2?1:0].split('`').forEach((t,i)=>{ if(t) a.push([t,i%2?'c-exec':'']); });
   return a;
 }
-function cardDmg(c){   // 手札のカードが 1 体に与える素のダメージ（ヒント用）
+function cardDmg(c,t){   // 手札のカードが 1 体に与える素のダメージ（ヒント用）
   const S=G.str;
-  switch(c.cmd){ case 'kill': return (c.up?10:6)+S; case 'pkill': return (c.up?5:3)+S; case 'killall': return (c.up?8:5)+S; case 'xargs': return (G.C.hand.length-1)*(c.up?3:2)+S; default: return 0; }
+  switch(c.cmd){ case 'kill': return (c.up?10:6)+S; case 'pkill': return (c.up?5:3)+S; case 'killall': return (c.up?8:5)+S; case 'xargs': return (G.C.hand.length-1)*(c.up?3:2)+S;
+    case 'iptables': return Math.floor(G.C.block*(c.up?1.5:1))+S; case 'gdb': return (c.up?8:5)*(1+(t&&t.vulnT>0?1:0)+(t&&t.weakT>0?1:0))+S; default: return 0; }
 }
-function isHard(c){ return c.cmd==='xargs'||(c.up&&['kill','pkill','killall'].includes(c.cmd)); }
+function isHard(c){ return ['xargs','iptables','gdb'].includes(c.cmd)||(c.up&&['kill','pkill','killall'].includes(c.cmd)); }
 function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]。プレイの状態と計画の鍵パズル（H.key）を読むだけで、乱数を使わない
   const H=G.host, K=H.key;
   if(G.C){
@@ -1466,7 +1482,7 @@ function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]。�
     if(ld&&vs.length>1&&atk){ const c=playable.find(x=>CARDS[x.cmd].type==='atk'&&CARDS[x.cmd].target)||atk; return ['STAT に s の付いた相手（セッションリーダー）が、ほかの敵の攻撃を底上げしている。','セッションリーダーを先に倒すと、残りは 1 回動きを止める。'+use(c,ld)+' で '+tag(ld)+' を狙う。']; }
     const t=ld||vs.slice().sort((a,b)=>a.hp-b.hp)[0];
     if(hasAffix(t,'l')){
-      const fin=playable.filter(c=>isHard(c)&&Math.floor(cardDmg(c)*(t.vulnT>0?1.5:1))-t.block>=t.hp).sort((a,b)=>costOf(a)-costOf(b))[0];
+      const fin=playable.filter(c=>isHard(c)&&Math.floor(cardDmg(c,t)*(t.vulnT>0?1.5:1))-t.block>=t.hp).sort((a,b)=>costOf(a)-costOf(b))[0];
       if(fin) return ['STAT に l の付いた相手（マルチスレッド）は、とどめの刺し方で結果が変わる。',use(fin,t)+' でとどめを刺せば、'+tag(t)+' は分裂しない（-9 の付かない kill 系だと 2 つに分かれる）。'];
     }
     const ka=playable.find(c=>c.cmd==='killall'), dup=vs.find(x=>vs.some(y=>y!==x&&y.name===x.name));

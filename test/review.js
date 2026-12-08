@@ -31,6 +31,6 @@ function setup(seed,hand){
   const r=g.exec('kill '+e.pid+' | pkill '+e.pid);
   ok('PID 指定の付け替えなし',other.hp===oh&&!G.host.procs.includes(e),'もう 1 体の HP '+other.hp+'/'+oh+'  '+r.lines.map(plain).filter(x=>/空振り/.test(x)).join('')); }
 // 敵が 1 体で PID を省いた場合は従来どおり当たる
-{ const {g,G,e,other}=setup(14,['kill']); other.dir=G.host.root; e.hp=e.maxhp=300; const h=e.hp; g.exec('kill');
+{ const {g,G,e,other}=setup(14,['kill']); G.host.procs.filter(p=>p!==e).forEach(p=>{ p.dir=G.host.root; }); e.hp=e.maxhp=300; const h=e.hp; g.exec('kill');
   ok('PID 省略（敵 1 体）',h-e.hp===6,'ダメージ '+(h-e.hp)); }
 process.exit(fail?1:0);

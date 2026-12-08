@@ -11,9 +11,16 @@ function bot(seed,verbose,opts){
   if(alt) g.intro();
   const ex=c=>{ const hp0=G.hp, c0=!!G.C, r=g.exec(c); if(opts.onExec) opts.onExec(G,c,hp0,c0); if(verbose){ console.log('$ '+c); r.lines.forEach(l=>console.log('  '+plain(l))); } steps++; return r; };
   const findNode=pred=>{ let res=null; const rec=n=>{ if(res) return; if(pred(n)){res=n;return;} if(n.children) n.children.forEach(rec); }; rec(G.host.root); return res; };
-  const CARD={kill:1,pkill:0,killall:2,xargs:1,nice:1,ulimit:2,renice:1,strace:1,top:0,watch:2,sudo:1,'!!':1};
+  const CARD={kill:1,pkill:0,killall:2,xargs:1,nice:1,ulimit:2,renice:1,strace:1,top:0,watch:2,sudo:1,'!!':1,iptables:1,gdb:1,tee:1,nohup:2};
   const cost=c=>c.cmd==='sudo'&&c.up?0:CARD[c.cmd];
-  const lab=c=>c.cmd+(c.up?({kill:' -9',pkill:' -9',killall:' -9',xargs:' -P4',nice:' -n19',ulimit:' -u',renice:' -n19',strace:' -f',top:' -b',watch:' -n1',sudo:' -n'})[c.cmd]||'':'');
+  const lab=c=>c.cmd+(c.up?({kill:' -9',pkill:' -9',killall:' -9',xargs:' -P4',nice:' -n19',ulimit:' -u',renice:' -n19',strace:' -f',top:' -b',watch:' -n1',sudo:' -n',iptables:' -I',gdb:' -p',tee:' -a'})[c.cmd]||'':'');
+  // 型（arch）: 集めるカードと戦い方を寄せた bot。nonew を付けると iptables・gdb・tee・nohup を取らない
+  const NEW=['iptables','gdb','tee','nohup'];
+  const A=opts.arch?JSON.parse(JSON.stringify(ARCH[opts.arch])):null;
+  if(A&&opts.nonew){ A.want=A.want.filter(x=>!NEW.includes(x)); A.upg=A.upg.filter(x=>!NEW.includes(x)); }
+  const cnt=k=>G.deck.filter(c=>c.cmd===k).length;
+  const wantOf=list=>A.want.find(x=>list.includes(x)&&cnt(x)<(A.max[x]||3));
+  const upgOf=()=>A.upg.find(x=>G.deck.some(c=>c.cmd===x&&!c.up));
   let stuck=0, lastSig='';
   while(!G.over&&steps<LIMIT){
     if(opts.until&&G.floor>=opts.until) return {res:'UNTIL',floor:G.floor,turns:G.turns,deck:G.deck.length,seed};
@@ -38,6 +45,31 @@ function bot(seed,verbose,opts){
         const bA=can.find(c=>c.cmd==='nice'||c.cmd==='ulimit'), aA=can.find(c=>['kill','pkill','killall','xargs'].includes(c.cmd)), tA=vs.slice().sort((a,b)=>b.hp-a.hp)[0];
         if(bA&&C.block===0&&incoming>0) ex(lab(bA)); else if(aA) ex(lab(aA)+(aA.cmd==='killall'?'':' '+tA.pid)); else ex('end');
         continue;
+      }
+      if(A){   // 型ごとの手。決まらなければ下の既定の手へ
+        const inH=k=>can.find(c=>c.cmd===k), on=(c,p)=>{ ex(lab(c)+' '+(p||t).pid); };
+        if(opts.arch==='xargs'){
+          const tp=inH('top'), xa=inH('xargs');
+          if(tp){ ex(lab(tp)); continue; }
+          if(xa&&C.hand.length>=3){ on(xa); continue; }
+        }
+        if(opts.arch==='block'){
+          const nh=inH('nohup'), ip=inH('iptables'), bk=can.filter(c=>c.cmd==='nice'||c.cmd==='ulimit').sort((a,b)=>cost(b)-cost(a));
+          const tp=inH('top'); if(tp){ ex(lab(tp)); continue; }
+          if(nh&&!C.keep){ ex(lab(nh)); continue; }
+          if(ip){ const b=bk.find(c=>C.cpu-cost(c)>=1); if(b){ ex(lab(b)); continue; } if(C.block>=4){ on(ip); continue; } }
+          else if(bk.length&&(incoming>C.block||(C.keep&&!can.some(c=>['kill','pkill','killall','xargs'].includes(c.cmd))))){ ex(lab(bk[0])); continue; }
+        }
+        if(opts.arch==='debuff'){
+          const gd=inH('gdb'), st=inH('strace'), rn=inH('renice'), te=inH('tee');
+          if(te&&vs.length>=2&&(t.vulnT>0||t.weakT>0)&&vs.some(p=>p!==t&&!(p.vulnT>0))){ on(te); continue; }
+          if(gd){
+            if(st&&t.vulnT<=0&&C.cpu>=cost(gd)+1){ on(st); continue; }
+            if(rn&&t.weakT<=0&&t.hp>15&&C.cpu>=cost(gd)+1){ on(rn); continue; }
+            on(gd); continue;
+          }
+          if(st&&t.vulnT<=0&&t.hp>8){ on(st); continue; }
+        }
       }
       if(has(t,'l')){   // マルチスレッドは hard のカードでとどめを刺せるなら、それを使う（分裂させない）
         const dmg=c=>c.cmd==='xargs'?(C.hand.length-1)*(c.up?3:2)+G.str:c.up?({kill:10,pkill:5,killall:8})[c.cmd]+G.str:0;
@@ -67,8 +99,8 @@ function bot(seed,verbose,opts){
       ex(lab(pick)+tgt); continue;
     }
     // exploration
-    if(G.reward){ const pref=['watch','sudo','killall','ulimit','strace','xargs','top','kill','nice','pkill','renice','!!']; const good=['watch','sudo','killall','ulimit','top','xargs'].find(x=>G.reward.includes(x))||(G.deck.filter(x=>x.cmd==='strace').length<2&&G.reward.includes('strace')?'strace':null); if(good&&G.deck.length<15&&!opts.noinstall&&!alt){ ex('apt install '+good); continue; } else G.reward=null; }
-    if(G.maint){ if(G.hp<G.maxhp*0.6) ex('sleep'); else if(G.deck.some(c=>c.cmd==='kill'&&!c.up)) ex('apt upgrade kill'); else if(G.deck.some(c=>c.cmd==='nice'&&!c.up)) ex('apt upgrade nice'); else ex('sleep'); continue; }
+    if(G.reward){ const pref=['watch','sudo','killall','ulimit','strace','xargs','top','kill','nice','pkill','renice','!!']; const good=['watch','sudo','killall','ulimit','top','xargs'].find(x=>G.reward.includes(x))||(G.deck.filter(x=>x.cmd==='strace').length<2&&G.reward.includes('strace')?'strace':null); const ag=A&&wantOf(G.reward); if(A){ if(ag&&G.deck.length<18){ ex('apt install '+ag); continue; } G.reward=null; } else if(good&&G.deck.length<15&&!opts.noinstall&&!alt){ ex('apt install '+good); continue; } else G.reward=null; }
+    if(G.maint){ if(G.hp<G.maxhp*0.6) ex('sleep'); else if(A&&upgOf()) ex('apt upgrade '+upgOf()); else if(G.deck.some(c=>c.cmd==='kill'&&!c.up)) ex('apt upgrade kill'); else if(G.deck.some(c=>c.cmd==='nice'&&!c.up)) ex('apt upgrade nice'); else ex('sleep'); continue; }
     if(G.hp<=G.maxhp*0.5){
       const pot=G.cwd.children.concat(G.home.children).find(c=>c.kind==='script'&&(c.effect==='potion'||c.effect==='elixir')&&!c.infected);
       if(pot){ ex('sh '+P(pot)); continue; }
@@ -85,6 +117,11 @@ function bot(seed,verbose,opts){
     // shop
     if(G.cwd.shop&&!opts.noshop&&!alt){
       const st=G.cwd.shop;
+      if(A){
+        const w=wantOf(st.cards.filter(c=>!c.sold&&c.price<=G.cr).map(c=>c.cmd));
+        if(w&&G.deck.length<18){ ex('apt install '+w); continue; }
+        if(G.cr>=50&&upgOf()){ ex('apt upgrade '+upgOf()); continue; }
+      }
       const want=['watch','sudo','killall','ulimit','top','xargs'].map(x=>st.cards.find(c=>!c.sold&&c.cmd===x&&c.price<=G.cr)).find(Boolean);
       if(want&&G.deck.length<16){ ex('apt install '+want.cmd); continue; }
       if(G.cr>=50&&G.deck.some(c=>c.cmd==='kill'&&!c.up)){ ex('apt upgrade kill'); continue; }
@@ -112,6 +149,11 @@ function bot(seed,verbose,opts){
   }
   return {res:G.won?'WIN':G.over?'DEAD:'+G.cause:'TIMEOUT',floor:G.floor,turns:G.turns,deck:G.deck.length,seed};
 }
+const ARCH={
+  xargs: {want:['xargs','top','watch','sudo','killall'],            upg:['xargs','top','kill'],               max:{watch:1,sudo:1}},
+  block: {want:['nohup','iptables','ulimit','top','nice'],           upg:['iptables','ulimit','nice'],         max:{nohup:1,nice:6,top:2}},
+  debuff:{want:['gdb','strace','tee','renice','killall','top'],      upg:['gdb','strace','kill'],              max:{tee:1,renice:2,top:2}}
+};
 const mode=process.argv[3]||'bot', NARG=process.argv[4]?Number(process.argv[4]):0;
 const POLICIES=[['全部屋で戦う+ショップ',{}],['全部屋で戦う・ショップなし',{noshop:true}],['鍵へ直行',{rush:true,noshop:true}]];
 function runPolicy(opts,N,quiet){   // シードは s × 7919
@@ -128,6 +170,16 @@ function summary(x){   // 勝率と 95% 信頼区間、その階に着いたう�
   return '  勝率 '+pc(p)+'%（'+w+' / '+x.N+'、95% 信頼区間 '+pc(p-ci)+'〜'+pc(p+ci)+'%）  倒れた割合 '+[1,2,3,4,5].map(f=>f+'F '+(x.reach[f]?pc((x.died[f]||0)/x.reach[f]):'-')+'%').join(' / ')+'  異常 '+['STUCK','TIMEOUT','LOOP'].reduce((a,k)=>a+(x.tally[k]||0),0);
 }
 if(mode==='one'){ console.log(bot(Number(process.argv[4]),true)); process.exit(0); }
+// arch: 型ごとの勝率。「追加なし」は iptables・gdb・tee・nohup を取らない同じ型
+if(mode==='arch'){
+  const N=NARG||1000;
+  console.log('既定の bot'); console.log(summary(runPolicy({},N,true)));
+  for(const k of Object.keys(ARCH)) for(const nonew of [false,true]){
+    if(nonew&&!ARCH[k].want.some(x=>['iptables','gdb','tee','nohup'].includes(x))) continue;
+    console.log(k+(nonew?'（追加なし）':'')); console.log(summary(runPolicy({arch:k,nonew},N,true)));
+  }
+  process.exit(0);
+}
 if(mode==='bot'){
   const N=NARG||300;
   for(const [name,opts] of POLICIES){
@@ -216,7 +268,7 @@ function snap(G){
 if(mode==='seedcheck'){
   const N=NARG||100; let mism=0, planMism=0, incomplete=0, floorsCmp=0, bad=0;
   for(let s=1;s<=N;s++){
-    const seed=s*7919, runs=[{},{style:'alt'}].map(o=>{ const snaps={}, plans={};
+    const seed=s*7919, runs=[{noblock:true},{style:'alt'}].map(o=>{ /* 倒れない設定なので、守り続けて戦闘が終わらなくなる手は使わせない */ const snaps={}, plans={};
       const r=bot(seed,false,Object.assign({limit:20000,game:{immortal:true,onFloor:G=>{ snaps[G.floor]=snap(G); plans[G.floor]=JSON.stringify(G.host.plan); }}},o));
       return {r,snaps,plans}; });
     runs.forEach(x=>{ if(x.r.res!=='WIN'){ incomplete++; if(incomplete<4) console.log('5 階をクリアできなかった',x.r); } if(['STUCK','LOOP','TIMEOUT'].includes(x.r.res)) bad++; });
@@ -410,6 +462,27 @@ if(mode==='unit'){
     ok('ヒント: l は -9 でとどめを刺す',h.includes('kill -9 1001')&&h.includes('分裂'),h); }
   { const a=arena(3,[{species:'bug'},{species:'bug'}]); a.ex('cd '+a.room); hand(a.G,['kill','killall']); a.G.C.block=99; const h=hint2(a.g);
     ok('ヒント: 同名 2 体以上なら killall',h.includes('killall bug'),h); }
+  // --- 追加カード: iptables / gdb / tee / nohup
+  { const a=arena(3,[{species:'daemon'}]); a.ex('cd '+a.room); const e=a.pr(0); e.hp=e.maxhp=300; e.def=Object.assign({},e.def,{moves:[{t:'idle'}]});
+    hand(a.G,['ulimit','iptables','iptables -I']); a.ex('ulimit'); let h=e.hp; a.ex('iptables'); const d1=h-e.hp; h=e.hp; a.ex('iptables -I 1001'); const d2=h-e.hp;
+    ok('iptables: ブロックと同じダメージ、-I は 1.5 倍、ブロックは減らない',d1===12&&d2===18&&a.G.C.block===12,d1+' / '+d2+' / block '+a.G.C.block);
+    a.ex('end'); ok('nohup なし: ブロックは次のターンに消える',a.G.C.block===0,a.G.C.block);
+    hand(a.G,['nohup','ulimit','nice']); a.ex('nohup'); a.ex('ulimit'); a.ex('end'); const b1=a.G.C.block; hand(a.G,['nice']); a.ex('nice'); a.ex('end');
+    ok('nohup: ブロックを持ち越して積み増せる',b1===12&&a.G.C.block===17,b1+' → '+a.G.C.block); }
+  { const a=arena(3,[{species:'daemon'}]); a.ex('cd '+a.room); const e=a.pr(0); e.hp=e.maxhp=300; e.def=Object.assign({},e.def,{moves:[{t:'idle'}]});
+    hand(a.G,['gdb','strace','gdb','renice','gdb','gdb -p']); const D=c=>{ const h=e.hp; a.ex(c); return h-e.hp; };
+    const d0=D('gdb'); a.ex('strace'); const d1=D('gdb'); a.ex('renice'); const d2=D('gdb'), d3=D('gdb -p 1001');
+    ok('gdb: 素 5、脆弱で 10×1.5、弱体も付けば 15×1.5、-p は 24×1.5',d0===5&&d1===15&&d2===22&&d3===36,[d0,d1,d2,d3].join(' / ')); }
+  { const a=arena(3,[{species:'bug'},{species:'bug'}]); a.ex('cd '+a.room); const e=a.pr(0), o=a.pr(1);
+    hand(a.G,['tee','strace','renice','tee','tee -a']); const r=a.ex('tee 1001');
+    ok('tee: 何も付いていない相手には写すものがない',/写すものがなかった/.test(text(r))&&!(o.vulnT>0));
+    a.ex('strace 1001'); a.ex('renice 1001'); a.ex('tee 1001');
+    ok('tee: 脆弱と弱体を 1 ターン延ばしてほかの敵に写す',e.vulnT===3&&e.weakT===3&&o.vulnT===3&&o.weakT===3&&o.weakN===2,[e.vulnT,e.weakT,o.vulnT,o.weakT,o.weakN].join(' '));
+    a.ex('tee -a 1001'); ok('tee -a: 2 ターン延ばす',e.vulnT===5&&o.vulnT===5,e.vulnT+' '+o.vulnT); }
+  { const a=arena(3,[{species:'bug',affix:['l']}]); a.ex('cd '+a.room); a.pr(0).hp=3; hand(a.G,['gdb']); a.ex('gdb');
+    ok('gdb でとどめを刺した l は分裂しない',a.here().length===0,a.here().length); }
+  { const g=createGame(1); const m=text(g.exec('man gdb'))+text(g.exec('man nohup'));
+    ok('man: gdb と nohup のページが出る',m.includes('GDB(1)')&&m.includes('-p')&&m.includes('NOHUP(1)'),m.slice(0,80)); }
   // --- 回復保証、PID、版の表示、計画の公開
   { let bad=0, pidBad=0;
     for(let s=1;s<=200;s++) for(let n=1;n<=5;n++){ const P=createGame.plan(s,n).plan; if(n>=2&&(P.budget.heal<GEN.HEAL_MIN||GEN.healOf(P)!==P.budget.heal)) bad++; if(P.procs.some(x=>x.pid<300||x.pid>9899)) pidBad++; }

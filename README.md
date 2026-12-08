@@ -21,11 +21,27 @@ WARNING : 倒れれば接続ロスト。最初からやり直し。
 | あたりを見る | `ls` / `ls -a` / `ls -l` / `tree` |
 | 移動する | `cd <dir>`（敵のいる場所に入ると戦闘になる） |
 | 読む | `cat <file>`（スクリプトは実行前に読むと安全） |
-| 敵と次の行動を見る | `ps` / `ps aux` / `ls /proc` |
+| 敵と次の行動を見る | `ps` / `ps aux`（ホスト全体と居場所） / `ls /proc` / `cat /proc/<PID>/status` |
 | 道具を使う | `./potion.sh` / `sh potion.sh` / `chmod +x` / `tar -xf` |
 | 持ち帰る | `mv <file> ~`（ホームは 6 個まで。次のホストへ持ち越せる） |
-| 鍵を探す | `grep key /var/log/syslog` / `find / -name "*.pem"` |
+| 鍵を探す | `grep key /var/log/syslog` / `grep -r key /var/log` / `find / -name "*.pem"` |
 | 先へ進む | `ssh <host>`（鍵 `<host>.pem` が必要） |
+
+### 鍵の探し方
+
+次のホストへ進む鍵は、階が進むほど手の込んだ置き方になる。手がかり・隠し方・番人の組み合わせで 14 通りある。
+
+- **手がかり**: ふつうは `/var/log/syslog` に鍵の場所が出る。syslog に `key events are routed to /var/log/auth.log` のような行しかなければ、鍵の行はそのログにある。`grep -r key /var/log` ならまとめて探せる
+- **隠し方**: そのまま置いてある / 隠しファイル（`ls -a`） / `backup.tar.gz` の中（`tar -xf`）
+- **番人**: いない / 鍵の部屋に 2 体が待ち伏せている（入る前に `ps aux` で確かめる） / daemon が鍵を持っている（倒すと落とす）
+
+### ホストの役割
+
+ホスト名の頭（`web` `db` `mail` `batch` `cache` `proxy` `auth` `build` `backup`）が役割で、ディレクトリの顔ぶれ、`/var/log` の下のログ（`access.log` `mysql.log` など）、出やすい敵や道具が変わる。最深部は `core05`。
+
+### cron
+
+3・4 階では `/etc/cron.d` にファイルが置かれていることがある。ある限り、鍵の部屋に一定ターンごとに敵が湧く（同時に 2 体まで。クレジットも戦利品も落とさない）。`cat` で中身を確かめ、`rm` で消すか `/etc/cron.d` の外へ `mv` すれば止まる。syslog には `CMD (/usr/sbin/worm)` のような行が残る。
 
 ## 戦闘
 
@@ -58,6 +74,19 @@ WARNING : 倒れれば接続ロスト。最初からやり直し。
 
 zombie には `-9` の付かない kill 系が半分しか効かない。
 
+### 敵の修飾
+
+2 階以降の敵には、修飾が 1 つ付いていることがある。`ps` の STAT の 2 文字目と、戦闘ステージの名前の後ろに記号で出る。説明は `cat /proc/<PID>/status` の `Flags`。
+
+| 記号 | 名前 | 効果 | 対処 |
+| --- | --- | --- | --- |
+| `N` | 低優先度 | 攻撃のあと、次の 1 回は様子を見る | 様子見のターンは守らずに攻める |
+| `<` | 高優先度 | 戦闘が始まると、こちらより先に 1 回動く | 入る前に `sh firewall.sh` を仕込むか、HP を整える |
+| `l` | マルチスレッド | `-9` の付かない kill 系でとどめを刺すと 2 つに分かれる | `-9` の付いたコマンドか `xargs`、`bomb.sh` でとどめを刺す |
+| `s` | セッションリーダー | 同じ場所のほかの敵の攻撃 +2 | PID を指定して先に倒す。残りは 1 回動きを止める |
+
+STAT の 1 文字目は `R`（同じ場所）、`S`（別の場所）、`Z`（`-9` の付かない kill 系に強い）。
+
 ## デッキを育てる
 
 - **戦利品**: 敵を倒すと 3 つの候補から 1 つを `apt install <名前>` で加えられる（無料）
@@ -72,27 +101,36 @@ zombie には `-9` の付かない kill 系が半分しか効かない。
 
 - `help` でコマンド一覧、`man <command>` で各コマンドの効果
 - 進展のないコマンドが続くか、60 秒入力がないとヒントが出る。`hint` で自分から呼べる（続けて打つと具体的になる）。`hint off` で自動ヒントを止められる
-- 画面右上にシードが出る。`reboot <seed>` で同じダンジョンを再現できる
+- 画面右上に `seed 12345 (g3)` の形でシードが出る。`reboot <seed>` で同じダンジョンを再現できる。各階の中身（地形、鍵、敵、道具、apt ミラーの品ぞろえ、ログ）はシードだけで決まり、打ち方では変わらない。山札の並び、戦利品の候補、撃破時のクレジットは打ち方で変わる
+- `(g3)` は生成の版。版が上がると、同じシードでも別のダンジョンになる
 - Tab 補完、↑↓ の履歴が使える
 
 ## 構成
 
 - `index.html` — ゲーム本体。1 ファイルに CSS とスクリプトを含む
-  - `<script id="engine">` — ゲームエンジン。DOM に触らず、`createGame(seed)` が `exec` / `complete` / `status` / `battle` / `idle` を返す
+  - `<script id="engine">` — ゲームエンジン。DOM に触らない
+    - `GEN` — 自動生成。シードから各階の計画を作り（`planFloor`）、検査する（`validatePlan`）。不合格なら作り直し、20 回で合格しなければ最小構成（`fallbackPlan`）を使う
+    - `createGame(seed)` — 計画を実体にして（`buildFloor`）、`exec` / `complete` / `status` / `battle` / `idle` を返す
   - 2 つ目の `<script>` — ターミナル UI（入力、履歴、補完、ステータスバー、戦闘ステージとアスキーアートの敵）
 - `test/` — エンジンを取り出して Node で動かすテスト
+- `docs/generation-design.md` — 自動生成の設計書
 
 ## テスト
 
 ```sh
-node test/run.js index.html bot     # 300 シード × 3 方針を自動プレイして勝敗と死因を集計
-node test/run.js index.html one 42  # シード 42 を自動プレイして経過を表示
-node test/smoke.js index.html       # カード・パイプ・sudo・逃走・man ページなどの個別動作
-node test/shop.js index.html        # apt ミラーでの購入・強化・削除
-node test/review.js index.html      # レビューで見つかった不具合の回帰テスト
+node test/run.js index.html bot [N]        # N シード × 3 方針を自動プレイして勝敗と死因を集計（省くと 300）
+node test/run.js index.html one 42         # シード 42 を自動プレイして経過を表示
+node test/run.js index.html gen [N]        # 計画だけを作って検査・集計（省くと 400 シード × 5 階）
+node test/run.js index.html seedcheck [N]  # 戦い方の違う 2 つの bot で、各階の中身が同じになることを確かめる（省くと 100）
+node test/run.js index.html unit           # 修飾・cron・鍵パズル・ヒントなどの個別の規則
+node test/run.js index.html fallback [N]   # 全階を最小構成にして自動プレイ（省くと 100）
+node test/run.js index.html calib [N]      # 脅威値の模擬と、bot の実測の被ダメージを比べる（省くと 4000）
+node test/smoke.js index.html              # カード・パイプ・sudo・逃走・man ページなどの個別動作
+node test/shop.js index.html               # apt ミラーでの購入・強化・削除
+node test/review.js index.html             # レビューで見つかった不具合の回帰テスト
 ```
 
-`bot` は単純な戦い方で、勝率は「全部屋で戦う＋ショップ」が約 36%、「ショップなし」が約 15%、「鍵へ直行」が約 14%。クラッシュや詰み（`STUCK` / `LOOP` / `TIMEOUT`）が出ないことの確認に使う。
+`bot` は単純な戦い方で、勝率は「全部屋で戦う＋ショップ」が約 37%、「ショップなし」が約 21%、「鍵へ直行」が約 17%（16000 シード）。クラッシュや詰み（`STUCK` / `LOOP` / `TIMEOUT`）が出ないことの確認と、難しさの調整に使う。シード数を付けると、勝率の 95% 信頼区間と階ごとの倒れた割合も出る。
 
 ## 履歴
 

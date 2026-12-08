@@ -204,40 +204,615 @@ body{
 
 <script id="engine">
 /* ============================================================
-   ~/bin/deckd のゲームエンジン — DOM を触らない。createGame(seed) を返す。
+   ~/bin/deckd のゲームエンジン — DOM を触らない。createGame(seed, options) を返す。
+   options（テスト用）: immortal: true で HP が 0 にならない / onFloor(G) は各階の構築直後に呼ばれる /
+                        fallback: true で全階を最小構成にする / plan(n) が計画を返した階はその計画で作る
    ============================================================ */
-function createGame(seed){
+/* ============================================================
+   生成器 GEN — シードから各階の計画を作る純粋な関数群。プレイヤーの状態を読まない。
+   planFloor（乱数 → 計画）→ validatePlan（検査）→ createGame の buildFloor（計画 → 実体）
+   ============================================================ */
+const GEN=(()=>{
 'use strict';
-const USER='user', QUOTA=6, FLOORS=5;
+const GEN_VERSION=3;   // 生成ロジックを変えたら 1 上げる。版が違えば同じシードでも別のダンジョン（2 は自由入力版が使った）
+const USER='user', FLOORS=5, MAX_ATTEMPTS=20, BAND_TRIES=30;
+function hash32(...xs){   // FNV-1a のあと fmix32 で仕上げる
+  let h=0x811c9dc5;
+  for(const c of xs.join('|')) h=Math.imul(h^c.charCodeAt(0),0x01000193);
+  h^=h>>>16; h=Math.imul(h,0x85ebca6b);
+  h^=h>>>13; h=Math.imul(h,0xc2b2ae35);
+  return (h^h>>>16)>>>0;
+}
+function makeRng(s){   // mulberry32
+  let rs=s>>>0;
+  const rnd=()=>{ rs|=0; rs=rs+0x6D2B79F5|0; let t=Math.imul(rs^rs>>>15,1|rs); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; };
+  const ri=(a,b)=>a+Math.floor(rnd()*(b-a+1));
+  const pick=a=>a[Math.floor(rnd()*a.length)];
+  const chance=p=>rnd()<p;
+  const shuffle=a=>{ a=a.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.floor(rnd()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; };
+  const weighted=(a,w)=>{ const ws=a.map(x=>Math.max(0,w(x)||0)), t=ws.reduce((s,x)=>s+x,0); if(!(t>0)) return null; let r=rnd()*t; for(let i=0;i<a.length;i++) if(ws[i]>0&&(r-=ws[i])<0) return a[i]; for(let i=a.length-1;;i--) if(ws[i]>0) return a[i]; };
+  return {rnd,ri,pick,chance,shuffle,weighted};
+}
+// 生成はシード・階・タグ・試行番号だけで決まる系列を使う（プレイ中の乱数は createGame の RC）
+const stream=(seed,floor,tag,attempt)=>makeRng(hash32(seed,GEN_VERSION,floor,tag,attempt));
+const parentPath=p=>p.slice(0,p.lastIndexOf('/'))||'/', join=(p,nm)=>(p==='/'?'':p)+'/'+nm, depthOf=p=>p==='/'?0:p.split('/').length-1;
+const isRoom=d=>!d.tags.some(t=>t==='root'||t==='boss'||t==='mirror');   // 部屋 = 敵・道具・鍵を置けるディレクトリ
+const r2=x=>Math.round(x*100)/100;
 
-/* ---------- 乱数（シード固定で再現可能） ---------- */
-let rs = seed>>>0;
-function rnd(){ rs|=0; rs=rs+0x6D2B79F5|0; let t=Math.imul(rs^rs>>>15,1|rs); t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }
-function ri(a,b){ return a+Math.floor(rnd()*(b-a+1)); }
-function pick(a){ return a[Math.floor(rnd()*a.length)]; }
-function chance(p){ return rnd()<p; }
-function shuffle(a){ a=a.slice(); for(let i=a.length-1;i>0;i--){ const j=Math.floor(rnd()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; } return a; }
+const SUBS=['cache','lib','spool','backup','www','db','run','lock','share','local','bin','conf.d','data','old','tmp','archive'];
+// 敵の種。moves を順番に繰り返す（a=攻撃 g=ガード b=自己強化 fork summon curse idle）。挙動のフックは createGame の TRAITS
+// grow は階ごとの HP 成長。w は 1〜4 階の出現の重み（5 階は 4 階の値）で、w のない種は抽選外（予算にも数えない）
+const SPECIES={
+  bug:       {hp:12, grow:3, cr:[8,12],  moves:[{t:'a',n:5},{t:'a',n:7}],                    traits:[],                 w:[3,2,1,0], info:'ありふれたバグ。'},
+  worm:      {hp:16, grow:3, cr:[10,14], moves:[{t:'a',n:6},{t:'a',n:6},{t:'b',n:3}],        traits:['hunt'],           w:[1,2,2,2], info:'一度気づくと追ってくる。ときどき自分を強化する。'},
+  zombie:    {hp:24, grow:3, cr:[14,18], moves:[{t:'idle'},{t:'a',n:12}],                    traits:['resist'],         w:[0,1,2,2], info:'-9 の付かない kill 系は半分しか効かない。'},
+  forkbomb:  {hp:8,  grow:1, cr:[4,7],   moves:[{t:'fork'},{t:'a',n:4}],                     traits:[],                 w:[0,1,1,1], info:'放っておくと増える。'},
+  daemon:    {hp:34, grow:5, cr:[28,36], moves:[{t:'a',n:10},{t:'g',n:10},{t:'a',n:16}],     traits:[],                 w:[0,0,1,2], info:'常駐する強敵。'},
+  oom_killer:{hp:55, grow:0, cr:[40,50], moves:[{t:'a',n:14}],                               traits:['hunt','fast'],                 info:'長居する者を狩りに来る。'},
+  rootkit:   {hp:185,grow:0,             moves:[{t:'a',n:14},{t:'summon'},{t:'a',n:9,x:2},{t:'g',n:15},{t:'curse',n:2},{t:'b',n:4}], traits:['boss','stealth'], info:'すべての元凶。'}
+};
+function spawnWeight(s,n){ return s.w?s.w[Math.min(n,s.w.length)-1]:0; }
+const isBoss=sp=>SPECIES[sp].traits.includes('boss');
+const hpOf=(sp,n)=>SPECIES[sp].hp+SPECIES[sp].grow*(n-1);
+const bonusOf=(sp,n)=>isBoss(sp)?0:Math.floor((n-1)/2);   // 攻撃値の階補正
+// 修飾。キーは ps の STAT に出す記号。挙動は createGame にあり、ここは数値と説明だけ
+// 1 体に最大 1 個。付与確率は AFFIX_P(n)。oom_killer・rootkit・鍵パズルの番人とプレイ中に生まれる敵には付かない
+const AFFIX={
+  N:  {minFloor:2, weight:3, name:'低優先度',           info:'動きが鈍い。攻撃のあと、次の 1 回は様子を見る。その回は守らず攻めろ。'},
+  '<':{minFloor:2, weight:2, name:'高優先度',           info:'戦闘が始まると、こちらより先に 1 回動く。入る前に firewall.sh を仕込むか、HP を整えておけ。'},
+  l:  {minFloor:3, weight:2, name:'マルチスレッド',     info:'-9 の付かない kill 系でとどめを刺すと 2 つに分裂する。-9 か xargs、bomb.sh なら分裂しない。'},
+  s:  {minFloor:4, weight:1, name:'セッションリーダー', info:'同じ場所のほかのプロセスの攻撃を +2 する。先に倒せば、残りは 1 回動きを止める。'}
+};
+const AFFIX_P=n=>Math.min(0.6,0.15*(n-1));   // 修飾の付与確率（1 階は 0）
+function movesOf(sp,affix){   // 修飾 N は攻撃の直後に様子見を挟む
+  const m=SPECIES[sp].moves;
+  if(!(affix||[]).includes('N')) return m.map(x=>Object.assign({},x));
+  const o=[]; m.forEach(x=>{ o.push(Object.assign({},x)); if(x.t==='a') o.push({t:'idle'}); }); return o;
+}
+// cron 湧き（鍵の部屋への増援）: 3・4 階に確率 chance で 1 ホスト 1 個。ファイルが /etc/cron.d にある限り、鍵の部屋に every ターンごとに 1 体
+const CRON={minFloor:3, maxFloor:4, chance:0.35, species:['bug','worm'], every:{bug:8,worm:10}};
+const LOOT={potion:3,coin:2,bomb:2,firewall:2,patch:1,man:3,archive:1};                  // 道具の重み
+const MAN_W={kill:3,nice:2,strace:1,pkill:1,killall:1,ulimit:1,renice:1,top:1,xargs:1,watch:1};   // man ページのコマンドの重み
+const ARCHIVE_LOOT={potion:2,bomb:1,firewall:1,patch:1,elixir:1};                        // アーカイブの中身の重み
+const HEAL={potion:12,elixir:25}, HEAL_MIN=12;                                           // 回復保証（2 階以降）で数える回復量と下限
+// apt ミラー（ショップ）。単位はクレジット (cr)
+const SHOP_W={kill:3,nice:3,pkill:4,renice:4,strace:4,top:5,killall:5,ulimit:5,xargs:5,'!!':4,watch:3,sudo:3};
+const PRICE={kill:30,nice:30,pkill:30,renice:35,strace:35,top:40,killall:55,ulimit:55,xargs:55,'!!':60,watch:100,sudo:95};
+const ITEM_PRICE={potion:30,firewall:35,bomb:40,elixir:75};
+// 鍵パズル: 手がかり syslog / otherlog × 隠し方 plain / hidden / archive × 番人 none / ambush / keeper の 14 通り（keeper は隠し方 plain に限る）
+const PTS={syslog:0,otherlog:1,plain:0,hidden:1,archive:1,none:0,ambush:1,keeper:2};
+const COMBOS=[];
+['syslog','otherlog'].forEach(clue=>['plain','hidden','archive'].forEach(hide=>['none','ambush','keeper'].forEach(guard=>{ if(guard!=='keeper'||hide==='plain') COMBOS.push({clue,hide,guard,points:PTS[clue]+PTS[hide]+PTS[guard]}); })));
+const KEY_POINTS=[[0],[1],[2],[2,3]];   // 1〜4 階の目標点（5 階は鍵なし）。目標点に合う組から等確率（役割の hide の倍率を掛ける）で選ぶ
+const AMBUSH_MAX=0.6;                    // ambush の 2 体の部屋の脅威の上限（× B(n)）
+const ROUTE_LINE=log=>'rsyslogd: key events are routed to /var/log/'+log;   // otherlog のとき syslog に書く誘導行
+// ホストの役割。地形の語彙、ログの雑音、抽選の重みを変える。1〜4 階は core 以外の 9 役割から選び、5 階は core に固定
+//   dirs は追加ディレクトリの候補（2 つを選ぶ）。log は /var/log に毎階作る役割のログ。noise は役割の雑音（R は flavor 系列、d は役割のデーモンの PID）
+//   sp は種の重み、loot は道具の重み、hide は鍵パズルの隠し方の重みに掛ける倍率。cron は cron 湧きの確率に足す値
+// 雑音には key、mirror、/usr/sbin/（cron 湧きの手がかり）、hidden process（5 階の手がかり）を含めない
+const ipOf=R=>'10.0.'+R.ri(0,9)+'.'+R.ri(2,250);
+const ROLES={
+  web:   {dirs:['/var/www','/etc/nginx','/srv/static'], log:'access.log', sp:{worm:1.5}, noise:[
+    R=>'nginx: '+ipOf(R)+' - - "GET '+R.pick(['/','/index.html','/static/app.js','/static/style.css','/api/health','/api/items?page='+R.ri(2,9)])+' HTTP/1.1" '+R.pick([200,200,200,304])+' '+R.ri(120,9000),
+    R=>'nginx: '+ipOf(R)+' - - "POST /api/login HTTP/1.1" '+R.pick([200,302,401])+' '+R.ri(60,600),
+    R=>'nginx: '+ipOf(R)+' - - "GET /'+R.pick(['wp-login.php','.env','admin/','phpmyadmin/'])+' HTTP/1.1" 404 '+R.ri(150,169)]},
+  db:    {dirs:['/var/lib/mysql','/var/backup','/etc/mysql'], log:'mysql.log', sp:{zombie:1.5}, noise:[
+    (R,d)=>'mysqld['+d+']: Slow query ('+R.ri(1,9)+'.'+R.ri(100,999)+'s, '+R.ri(1000,500000)+' rows examined): '+R.pick(['SELECT * FROM sessions WHERE expires < NOW()','SELECT COUNT(*) FROM orders WHERE status = \'pending\'','SELECT id, name FROM items ORDER BY RAND() LIMIT 10']),
+    (R,d)=>'mysqld['+d+']: Slow query ('+R.ri(1,9)+'.'+R.ri(100,999)+'s, '+R.ri(1000,500000)+' rows examined): '+R.pick(['UPDATE users SET last_seen = NOW() WHERE id = '+R.ri(100,9999),'DELETE FROM jobs WHERE done = 1 LIMIT 1000']),
+    (R,d)=>'mysqld['+d+']: Aborted connection '+R.ri(100,9999)+' to db: \'app\' (Got timeout reading communication packets)']},
+  mail:  {dirs:['/var/spool/mail','/var/spool/postfix','/etc/postfix'], log:'mail.log', sp:{worm:1.5}, noise:[
+    R=>'postfix/smtpd['+R.ri(300,999)+']: connect from unknown['+ipOf(R)+']',
+    R=>'postfix/smtpd['+R.ri(300,999)+']: disconnect from unknown['+ipOf(R)+'] ehlo=1 mail=1 rcpt=1 data=1 quit=1 commands=5',
+    R=>'postfix/smtpd['+R.ri(300,999)+']: NOQUEUE: reject: RCPT from unknown['+ipOf(R)+']: 554 5.7.1 Relay access denied',
+    R=>'postfix/smtp['+R.ri(300,999)+']: '+R.ri(0x1000000,0xfffffff).toString(16).toUpperCase()+': to=<'+R.pick(['ops','admin','alerts'])+'@example.com>, status=sent (250 2.0.0 Ok)']},
+  batch: {dirs:['/var/spool/cron','/opt/jobs','/etc/cron.d'], log:'cron.log', sp:{forkbomb:1.5}, cron:0.2, noise:[
+    R=>'CRON['+R.ri(300,999)+']: (root) CMD (cd / && run-parts --report /etc/cron.'+R.pick(['hourly','daily','weekly'])+')',
+    R=>'run-parts(/etc/cron.daily)['+R.ri(300,999)+']: '+R.pick(['starting','finished'])+' '+R.pick(['logrotate','man-db','dpkg','apt-compat','sysstat'])]},
+  cache: {dirs:['/var/cache','/run/redis','/tmp/sess'], log:'redis.log', sp:{bug:1.5}, noise:[
+    (R,d)=>'redis-server['+d+']: '+R.pick(['1 changes in 900','10 changes in 300','10000 changes in 60'])+' seconds. Saving...',
+    (R,d)=>'redis-server['+d+']: Background saving started by pid '+R.ri(1000,9999),
+    (R,d)=>'redis-server['+d+']: DB saved on disk',
+    (R,d)=>'redis-server['+d+']: Background saving terminated with success']},
+  proxy: {dirs:['/etc/haproxy','/var/run','/srv/certs'], log:'haproxy.log', sp:{worm:1.5}, noise:[
+    (R,d)=>'haproxy['+d+']: Connect from '+ipOf(R)+':'+R.ri(30000,60000)+' to 10.0.0.1:443 (fe_https/HTTP)',
+    (R,d)=>'haproxy['+d+']: '+ipOf(R)+':'+R.ri(30000,60000)+' fe_https be_app/app0'+R.ri(1,3)+' 0/0/'+R.ri(1,9)+'/'+R.ri(5,300)+' '+R.pick([200,200,304,502])+' '+R.ri(200,9000),
+    (R,d)=>'haproxy['+d+']: Server be_app/app0'+R.ri(1,3)+' is '+R.pick(['DOWN, reason: Layer4 timeout','UP, reason: Layer4 check passed'])]},
+  auth:  {dirs:['/etc/pam.d','/etc/ssh','/var/lib/sss'], log:'auth.log', sp:{daemon:1.5}, loot:{man:1.5}, noise:[
+    R=>'sshd['+R.ri(300,999)+']: Accepted password for '+USER+' from '+ipOf(R)+' port '+R.ri(30000,60000)+' ssh2',
+    R=>'sshd['+R.ri(300,999)+']: Failed password for invalid user '+R.pick(['admin','test','oracle','pi','ubuntu'])+' from '+ipOf(R)+' port '+R.ri(30000,60000)+' ssh2',
+    R=>'sshd['+R.ri(300,999)+']: pam_unix(sshd:session): session '+R.pick(['opened','closed'])+' for user '+USER,
+    R=>'CRON['+R.ri(300,999)+']: pam_unix(cron:session): session opened for user root by (uid=0)']},
+  build: {dirs:['/opt/ci','/tmp/build','/var/lib/jenkins'], log:'build.log', sp:{forkbomb:1.5}, noise:[
+    (R,d)=>'jenkins['+d+']: '+R.pick(['app','api','web','worker'])+' #'+R.ri(100,999)+' '+R.pick(['started by timer','completed: SUCCESS','completed: SUCCESS','completed: FAILURE']),
+    R=>{ const p=R.ri(300,999), f=R.pick(['main','net','util','db','cache']); return 'make['+p+']: cc -O2 -c src/'+f+'.c -o obj/'+f+'.o'; },
+    R=>'make['+R.ri(300,999)+']: *** [Makefile:'+R.ri(20,90)+': '+R.pick(['all','test','lint'])+'] Error '+R.ri(1,2)]},
+  backup:{dirs:['/var/backup','/mnt/tape','/srv/dump'], log:'rsync.log', loot:{archive:2}, hide:{archive:2}, noise:[
+    (R,d)=>'rsyncd['+d+']: rsync on dump/ from '+ipOf(R),
+    R=>'rsync['+R.ri(300,999)+']: >f+++++++++ dump/'+R.pick(['app','db','mail','www'])+'-'+R.ri(1,30)+'.sql.gz',
+    R=>'rsync['+R.ri(300,999)+']: sent '+R.ri(1000,9999999)+' bytes  received '+R.ri(100,99999)+' bytes  '+R.ri(1000,999999)+'.00 bytes/sec']},
+  core:  {dirs:[], log:null, noise:[   // 最終階。役割のログはなく、syslog に audit の警告が混ざる
+    R=>'audit['+R.ri(300,999)+']: WARNING: checksum mismatch: /bin/'+R.pick(['ls','netstat','top','ss','lsof']),
+    R=>'audit['+R.ri(300,999)+']: WARNING: /etc/ld.so.preload was modified',
+    R=>'audit['+R.ri(300,999)+']: WARNING: eth0 entered promiscuous mode',
+    R=>'audit['+R.ri(300,999)+']: WARNING: unsigned module loaded: '+R.pick(['nf_hook','kmod_x','hid_spy'])]}
+};
+const ROLE_NOISE_P=0.25;   // syslog の雑音のうち役割の雑音にする割合
+// ホスト名と役割の並び（host 系列の最初の抽選）: core 以外を混ぜて先頭 4 つに階番号を付け、5 階は core05
+function hostList(R){ const pool=R.shuffle(Object.keys(ROLES).filter(k=>k!=='core')); return [0,1,2,3].map(i=>({name:pool[i]+'0'+(i+1),role:pool[i]})).concat([{name:'core05',role:'core'}]); }
+const TIPS=[   // 前任者のメモ。mirror を含む行があるので、メモは /var/log に置かない
+  '戦闘中に打てるのは手札のコマンドだけ。CPU を使い切ったら end。',
+  'パイプは 1 ターンに 1 回。右側のコマンドのコストが 1 下がる。',
+  'zombie には -9 の付いた kill 系でないと半分しか効かない。',
+  '怪しいスクリプトは cat で中身を読め。curl | sh と書いてあったら実行するな。',
+  'find / -name "*.pem" で鍵を探せる。隠しファイルも見つかる。',
+  'forkbomb は増える前に killall でまとめて叩け。',
+  'sudo kill 1234 のように頭に付けると、その 1 回の効果が 2 倍になる。',
+  'cd で戦闘から逃げられる。CPU を 1 使い、攻撃態勢の敵には殴られる。',
+  'ps で敵の次の行動が見える。攻撃が来ないターンは守らなくていい。',
+  '長居すると oom_killer が来る。用が済んだら ssh で先へ進め。',
+  '名前が .1 で終わるファイルは man ページ。cat で読むとオプションを覚える。',
+  'デッキは薄いほど強いカードが回る。apt remove も立派な強化だ。',
+  'スクリプト（アイテム）は戦闘中でも CPU を使わない。',
+  '各ホストのどこかに apt ミラー（mirror）がある。クレジットでコマンドの購入・強化・削除ができる。場所は grep mirror /var/log/syslog。',
+  'wallet.dat を cat するとクレジットが手に入る。',
+  'ps の STAT の 2 文字目は修飾。l は -9 でとどめを刺さないと分裂する。s がいたら最初に倒せ。',
+  'ps aux の STAT に < が付いた相手は、戦闘が始まるとこちらより先に動く。firewall.sh を仕込んでから入れ。',
+  '/etc/cron.d にファイルがある限り、鍵の部屋に増援が湧き続ける。rm で消すか、外へ mv すれば止まる。',
+  'ログは syslog だけとは限らない。grep -r で /var/log の下をまとめて探せる。'
+];
+
+/* ---------- 難易度 ----------
+   脅威値 = その部屋の戦闘で基準プレイヤーが失う HP の期待値。部屋の敵と基準プレイヤーの戦闘を、乱数を使わずに最後まで進めて求める。
+   基準プレイヤーは毎ターン DMG(n) を 1 体に与え（resist には RES 倍）、敵の 1 回の行動に BLK(n) のブロックを張り、その範囲内でも LEAK の割合は受ける。
+   値は bot（既定の方針）の実測に当てはめたもの。同じ部屋の 2 体は一緒に模擬するので、1 体ずつの和より重く出る */
+const DMG=[12,13,13.5,15,17.5], BLK=[11.5,11.5,13.5,15,16], LEAK=0.25, RES=0.7;
+const SPLIT_W=0.1;   // l の敵を soft でとどめを刺して分裂させてしまう割合。分裂する場合としない場合の模擬を、この重みで混ぜる
+function roomThreat(foes,n,P){   // foes: [{species, affix}]。P は当てはめ直し用（calib）
+  P=P||{};
+  if(!foes.some(x=>(x.affix||[]).includes('l'))) return r2(simRoom(foes,n,P,false));
+  const w=P.SPLIT_W===undefined?SPLIT_W:P.SPLIT_W;
+  return r2((1-w)*simRoom(foes,n,P,false)+w*simRoom(foes,n,P,true));
+}
+function simRoom(foes,n,P,split){ const i=Math.min(n,FLOORS)-1, D=(P.DMG||DMG)[i], K=(P.BLK||BLK)[i], leak=P.LEAK===undefined?LEAK:P.LEAK, res=P.RES===undefined?RES:P.RES;
+  const mk=(sp,af,o)=>Object.assign({sp,af:af||[],hp:hpOf(sp,n),mi:0,buff:0,guard:0,stun:0,half:false,moves:movesOf(sp,af),resist:SPECIES[sp].traits.includes('resist'),bonus:bonusOf(sp,n)},o||{});
+  let fs=foes.map(x=>mk(x.species,x.affix)), lost=0;
+  const phase=(list,open)=>{   // list の全員が moves を 1 つ実行する。その回の攻撃の合計 A に対して max(0, A − K) + LEAK × min(A, K)。open（先制）はブロックなしで全部受ける
+    let A=0;
+    for(const f of list){
+      if(!fs.includes(f)) continue;
+      f.guard=0;
+      if(f.stun>0){ f.stun--; continue; }
+      const mv=f.moves[f.mi%f.moves.length]; f.mi++;
+      if(mv.t==='a'){ let v=mv.n+f.bonus+f.buff+(fs.some(x=>x!==f&&x.af.includes('s'))?2:0); if(f.half) v=Math.ceil(v/2); A+=v*(mv.x||1); }
+      else if(mv.t==='g') f.guard=mv.n;
+      else if(mv.t==='b') f.buff+=mv.n;
+      else if(mv.t==='fork'&&!f.forked&&fs.filter(x=>x.sp===f.sp).length<3){ f.forked=true; fs.push(mk(f.sp,null,{mi:1,forked:true})); }   // 模擬では 1 体につき fork は 1 回、複製は fork しない（基準プレイヤーは 1 ターンに 1 体しか倒さないので、数えないと終わらない）
+    }
+    return open?A:Math.max(0,A-K)+leak*Math.min(A,K);
+  };
+  const eager=fs.filter(f=>f.af.includes('<')); if(eager.length) lost+=phase(eager,true);   // < の先制（1 ターン目の前なので、ブロックを張れない）
+  for(let t=1;t<=40&&fs.length;t++){
+    const f=fs.find(x=>x.af.includes('s'))||fs.reduce((a,b)=>b.hp<a.hp?b:a);   // s を先に、ほかは HP の低い順に狙う（bot と同じ）
+    let x=f.resist?D*res:D; const g=Math.min(f.guard,x); f.guard-=g; x-=g; f.hp-=x;
+    if(f.hp<=0){
+      fs.splice(fs.indexOf(f),1);
+      if(split&&f.af.includes('l')){ const hp=Math.ceil(hpOf(f.sp,n)/3); for(let k=0;k<2;k++) fs.push(mk(f.sp,null,{hp,half:true,mi:f.mi})); }
+      if(f.af.includes('s')) fs.forEach(o=>{ o.stun=Math.max(o.stun,1); });
+    }
+    if(!fs.length) break;
+    lost+=phase(fs.slice());
+  }
+  return lost;
+}
+// 階の脅威 = 部屋ごとの roomThreat の合計。rootkit と oom_killer は数えない。cron のある階は、鍵の部屋に cron の種を 1 体足した構成（2 体を超えない）で数える
+function roomsThreat(procs,n,cron,keyDir){
+  const by=new Map();
+  procs.forEach(x=>{ if(!SPECIES[x.species]||!SPECIES[x.species].w) return; if(!by.has(x.dir)) by.set(x.dir,[]); by.get(x.dir).push({species:x.species,affix:x.affix||[]}); });
+  if(cron&&keyDir!==undefined&&keyDir!==null){ const a=by.get(keyDir)||[]; if(a.length<2){ a.push({species:cron.species,affix:[]}); by.set(keyDir,a); } }
+  return [...by.entries()].map(([dir,a])=>({dir,threat:roomThreat(a,n)}));
+}
+const floorThreat=(procs,n,cron,keyDir)=>r2(roomsThreat(procs,n,cron,keyDir).reduce((s,x)=>s+x.threat,0));
+// 予算 B(n) = BUDGET_K × T_REF(n)。T_REF は設計前の生成（表による 2 + n 体と 3・4 階の 1/3 の keeper）の階の脅威値の平均。帯は B(n) の B_LO〜B_HI 倍。1 階は 3 体固定で予算を使わない
+const T_REF=[1.66,7.42,26.09,38.10,40.85];
+const BUDGET_K=1.15, B_LO=0.8, B_HI=1.2;
+const B=n=>r2(BUDGET_K*T_REF[Math.min(n,FLOORS)-1]);
+function healOf(P){   // 回復量: clean な potion 12・elixir 25。アーカイブの中身も数える。感染したスクリプトは数えない
+  let h=0; const add=s=>{ if(s.effect&&!s.infected) h+=HEAL[s.effect]||0; };
+  P.files.forEach(f=>{ if(f.kind==='script') add(f); else if(f.kind==='archive') f.contains.forEach(add); });
+  return h;
+}
+// スクリプトの実行権限・感染・サイズを計画の段階で確定する（アーカイブの中身もこの形で持つ）
+function scriptSpec(R,effect,clean,n){
+  return {t:'script',effect,exec:clean?true:!R.chance(0.3),infected:!clean&&n>=2&&R.chance(0.15),size:R.ri(80,900)};
+}
+
+/* ---------- 計画 ---------- */
+function planFloor(seed,n,attempt){ return makePlan(seed,n,attempt,false); }
+// 最小構成: 鍵パズル 0 点（syslog・plain・番人なし）、修飾なし、cron なし、抽選の道具と前任者のメモなし、回復保証ぶんの clean な potion、apt ミラーあり。
+// 敵は 1 階が bug 3 体、2 階以降は 2 + n 体を 1 部屋 1 体ずつ。全員 worm から始めて、脅威の合計が B_LO × B(n) に届くまで 1 体ずつその階で最も脅威の高い種に替える
+function fallbackPlan(seed,n){ return makePlan(seed,n,'fallback',true); }
+function makePlan(seed,n,attempt,min){
+  seed=seed>>>0;
+  const R=tag=>stream(seed,n,tag,attempt), C=R('cron'), L=R('layout'), M=R('mission'), S=R('spawn'), I=R('loot'), X=R('mirror'), F=R('flavor');
+  // 1. 役割: ホスト名と役割はラン開始時の host 系列の並びから引く
+  const HOSTS=hostList(stream(seed,0,'host',0)), name=HOSTS[n-1].name, roleName=HOSTS[n-1].role, role=ROLES[roleName], next=HOSTS[n]?HOSTS[n].name:null;
+  const mul=(t,k)=>(role[t]&&role[t][k])||1;   // 役割の重みの倍率（t は sp / loot / hide）
+  const dirs=[], procs=[], files=[], pids=new Set();
+  const addDir=(path,tags)=>{ const d={id:dirs.length,path,tags}; dirs.push(d); return d; };
+  const taken=(d,nm)=>files.some(f=>f.dir===d.id&&f.name===nm)||dirs.some(c=>c.path===join(d.path,nm));
+  const uniq=(d,base,ext)=>{ let nm=base+ext, i=2; while(taken(d,nm)) nm=base+(i++)+ext; return nm; };
+  const addFile=(d,f)=>{ f=Object.assign({dir:d.id},f); files.push(f); return f; };
+  const addScript=(d,s)=>addFile(d,{name:uniq(d,s.effect,'.sh'),kind:'script',effect:s.effect,exec:s.exec,infected:s.infected,size:s.size});
+  const addProc=(sp,d,Rg,o)=>{   // PID は 300〜9899 で計画内に重複なし
+    let pid; do{ pid=Rg.ri(300,9899); }while(pids.has(pid)); pids.add(pid);
+    const x=Object.assign({species:sp,affix:[],dir:d.id,hp:hpOf(sp,n),bonus:bonusOf(sp,n),pid,drop:null},o||{});
+    procs.push(x); return x;
+  };
+
+  // 2. cron 湧きの有無と種（地形の前。/etc/cron.d を作るため）。batch 役割は確率 +0.2。種の重みに役割の補正は掛けない
+  let cron=null;
+  if(!min&&next&&n>=CRON.minFloor&&n<=CRON.maxFloor&&C.chance(CRON.chance+(role.cron||0))){ const sp=C.weighted(CRON.species,k=>spawnWeight(SPECIES[k],n)); if(sp) cron={species:sp,every:CRON.every[sp]}; }
+
+  // 3. 地形: ① 骨格 /、/var、/var/log（5 階は /root も） ② 役割の候補 3 つから 2 つを、途中のディレクトリも含めて作る ③ cron 湧きのある階は /etc/cron.d
+  //    ④ etc tmp opt srv usr mnt から、最上位の部屋が 3 個（3 階以降は 4 個）になるまで足す ⑤ 部屋数が目標 5 + 階 + 0〜2（上限 14）に届くまで、深さ 2 以下の部屋（/etc/cron.d を除く）に SUBS の名前で子を足す
+  //    ⑥ 子のない部屋に leaf、/var/log に log、役割が作った部屋に role。/etc/cron.d には cron を付ける（子も apt ミラーも置かない）
+  const root=addDir('/',['root']); addDir('/var',['core']); const logD=addDir('/var/log',['core','log']);
+  const boss=next?null:addDir('/root',['boss']);
+  const mk=(path,tags)=>{ let d=dirs.find(x=>x.path===path); if(d) return d; if(depthOf(path)>1) mk(parentPath(path),tags); return addDir(path,tags.slice()); };
+  if(role.dirs.length) L.shuffle(role.dirs).slice(0,2).forEach(p=>mk(p,['role']));
+  if(cron) mk('/etc/cron.d',[]);
+  const cronD=dirs.find(d=>d.path==='/etc/cron.d');
+  if(cronD) cronD.tags.push('cron');
+  const topN=n>=3?4:3, topCount=()=>dirs.filter(d=>isRoom(d)&&depthOf(d.path)===1).length;
+  L.shuffle(['etc','tmp','opt','srv','usr','mnt']).forEach(t=>{ if(topCount()<topN&&!dirs.some(d=>d.path==='/'+t)) mk('/'+t,[]); });
+  const rooms=dirs.filter(isRoom), total=Math.min(14,5+n+L.ri(0,2));
+  let guard=0;
+  while(rooms.length<total&&guard++<300){
+    const par=L.pick(rooms.filter(d=>depthOf(d.path)<3&&!d.tags.includes('cron')));
+    const names=SUBS.filter(x=>!taken(par,x));
+    if(names.length) rooms.push(addDir(join(par.path,L.pick(names)),[]));
+  }
+  rooms.forEach(d=>{ if(!rooms.some(c=>parentPath(c.path)===d.path)) d.tags.push('leaf'); });
+
+  // 種の抽選（ambush と通常の敵）: 重みは階の重み × 役割の sp の倍率
+  const pool=Object.keys(SPECIES).filter(k=>spawnWeight(SPECIES[k],n)>0), draw=Rg=>Rg.weighted(pool,k=>spawnWeight(SPECIES[k],n)*mul('sp',k));
+  const single=sp=>roomThreat([{species:sp,affix:[]}],n);
+
+  // 4. 目的（鍵パズル）: 目標点 KEY_POINTS に合う組を COMBOS から選ぶ（backup 役割は隠し方が archive の組が 2 倍）。最小構成は 0 点の組
+  //    鍵の部屋は leaf の部屋から（/var/log と /etc/cron.d を除く）。cron の湧き先も鍵の部屋。番人（keeper の daemon、ambush の 2 体）は修飾なし
+  let mission=null;
+  if(next){
+    const ok=d=>!d.tags.includes('log')&&!d.tags.includes('cron'), leaves=rooms.filter(d=>d.tags.includes('leaf')&&ok(d));
+    const kd=M.pick(leaves.length?leaves:rooms.filter(ok)), key={t:'key',name:next+'.pem',host:next};
+    const c=min?COMBOS.find(x=>!x.points):M.weighted(COMBOS.filter(x=>KEY_POINTS[Math.min(n,KEY_POINTS.length)-1].includes(x.points)&&(x.clue!=='otherlog'||role.log)),x=>mul('hide',x.hide));
+    mission={clue:c.clue,hide:c.hide,guard:c.guard,dir:kd.id,points:c.points};
+    if(c.guard==='keeper') addProc('daemon',kd,M,{drop:key,guard:'keeper'});   // 番人: 倒すと鍵を落とす（通常の敵 2 + n 体とは別）
+    else if(c.hide==='archive') addFile(kd,{name:uniq(kd,'backup','.tar.gz'),kind:'archive',contains:[key,scriptSpec(M,'potion',true,n)],size:M.ri(9000,90000)});
+    else addFile(kd,{name:uniq(kd,(c.hide==='hidden'?'.':'')+next,'.pem'),kind:'key',host:next,size:1675});
+    if(c.guard==='ambush'){   // 待ち伏せ: 通常の敵 2 + n 体のうち 2 体を鍵の部屋に置く（これで部屋は満員）。脅威が AMBUSH_MAX × B(n) を超えたら引き直す
+      let pair=null;
+      for(let i=0;i<10&&!pair;i++){ const a=[draw(M),draw(M)]; if(roomThreat(a.map(sp=>({species:sp,affix:[]})),n)<=AMBUSH_MAX*B(n)+1e-9) pair=a; }
+      if(!pair){ const lo=pool.reduce((a,k)=>single(k)<single(a)?k:a); pair=[lo,lo]; }
+      pair.forEach(sp=>addProc(sp,kd,M,{guard:'ambush'}));
+    }
+    if(cron){
+      const line='*/'+cron.every+' * * * * root /usr/sbin/'+cron.species+' --cwd '+kd.path;
+      addFile(cronD,{name:cron.species,kind:'cron',species:cron.species,every:cron.every,target:kd.id,size:line.length+1,lines:[line]});
+    }
+  }
+
+  // 5. 敵: 1 階は重みで 3 体（修飾なし、帯なし）。2 階以降は 2 + n 体（ambush の 2 体を含む）の種・部屋・修飾の組を、部屋ごとの脅威の合計が帯に入るまで丸ごと引き直す
+  //    1 部屋 2 体まで（番人を含む）。修飾は確率 AFFIX_P(n) で 1 個（s は配置先にすでに 1 体いるときだけ）。PID は採用した組にだけ引く
+  const guards=procs.slice(), keyDir=mission?mission.dir:null;
+  const cnt=(d,set)=>guards.filter(x=>x.dir===d.id).length+set.filter(x=>x.dir===d.id).length;
+  const k=(n===1?3:2+n)-guards.filter(x=>x.guard==='ambush').length;
+  let tries=0, used=0;
+  if(min){
+    const set=[];
+    for(let i=0;i<k;i++){ const d=rooms.find(r=>cnt(r,set)<1)||rooms.find(r=>cnt(r,set)<2); set.push({species:n===1?'bug':'worm',affix:[],dir:d.id}); }
+    if(n>1){ const hi=pool.reduce((a,x)=>single(x)>single(a)?x:a); for(let i=0;i<set.length&&floorThreat(set,n,null,keyDir)<B_LO*B(n);i++) set[i].species=hi; }
+    used=floorThreat(set,n,null,keyDir);
+    set.forEach(x=>addProc(x.species,dirs[x.dir],S));
+  } else {
+    let best=null;
+    const lim=n===1?1:BAND_TRIES;
+    for(tries=1;tries<=lim;tries++){
+      const set=[];
+      for(let i=0;i<k;i++){
+        const sp=draw(S), free=rooms.filter(r=>cnt(r,set)<2), d=S.pick(free.length?free:rooms);
+        const af=n>1&&S.chance(AFFIX_P(n))?S.weighted(Object.keys(AFFIX).filter(a=>AFFIX[a].minFloor<=n&&(a!=='s'||cnt(d,set)===1)),a=>AFFIX[a].weight):null;
+        set.push({species:sp,affix:af?[af]:[],dir:d.id});
+      }
+      const t=floorThreat(guards.concat(set),n,cron,keyDir);
+      if(!best||Math.abs(t-B(n))<Math.abs(best.t-B(n))) best={set,t,tries};
+      if(n===1||(t>=B_LO*B(n)-1e-9&&t<=B_HI*B(n)+1e-9)){ best={set,t,tries}; break; }
+    }
+    tries=best.tries; used=best.t;
+    best.set.forEach(x=>addProc(x.species,dirs[x.dir],S,{affix:x.affix}));
+  }
+  if(boss) addProc('rootkit',boss,S);   // 最終階は /root に固定（予算外）
+
+  // 6. 道具: 3〜5 個を重みで抽選（重みは LOOT × 役割の loot の倍率）。coin は額、man はコマンド、archive は中身をここで決める。
+  //    最終階は clean な potion を 1 個。2 階以降は回復量が HEAL_MIN に届くまで clean な potion を足す。前任者のメモは /var/log 以外に置く
+  const loot=[], wk=o=>Rg=>Rg.weighted(Object.keys(o),x=>o[x]);
+  const addLoot=(d,kind)=>{
+    if(kind==='coin') return addFile(d,{name:uniq(d,'wallet','.dat'),kind:'coin',amount:I.ri(15,30),size:I.ri(200,900)});
+    if(kind==='man'){ const cmd=wk(MAN_W)(I); return addFile(d,{name:uniq(d,cmd,'.1'),kind:'man',cmd,size:I.ri(900,4000)}); }
+    if(kind==='archive'){ const a=wk(ARCHIVE_LOOT); return addFile(d,{name:uniq(d,'loot','.tar.gz'),kind:'archive',contains:[scriptSpec(I,a(I),false,n),scriptSpec(I,a(I),false,n)],size:I.ri(4000,90000)}); }
+    addScript(d,scriptSpec(I,kind,false,n));
+  };
+  if(!min){ const c=3+I.ri(0,2); for(let i=0;i<c;i++){ const d=I.pick(rooms), kd=I.weighted(Object.keys(LOOT),x=>LOOT[x]*mul('loot',x)); loot.push(kd); addLoot(d,kd); } }
+  if(boss) addScript(I.pick(rooms),scriptSpec(I,'potion',true,n));
+  if(n>=2) while(healOf({files})<HEAL_MIN) addScript(I.pick(rooms),scriptSpec(I,'potion',true,n));
+  if(!min){ const d=I.pick(rooms.filter(r=>!r.tags.includes('log'))); addFile(d,{name:uniq(d,I.pick(['memo','todo','notes']),'.txt'),kind:'text',lines:['前任者の走り書き:','  '+I.pick(TIPS)],size:I.ri(40,4000)}); }
+  if(boss){
+    addFile(boss,{name:'flag.txt',kind:'flag',size:42});
+    addFile(root,{name:'NOTE.txt',kind:'text',size:I.ri(40,4000),lines:[
+      '前任者のメモ:',
+      '  rootkit は ps から自分を隠す。',
+      '  だが /proc は嘘をつかない。ls /proc で PID を洗い出せ。',
+      '  cat /proc/<PID>/status で正体と居場所がわかる。',
+      '  /root に乗り込み、手札の kill に PID を付けて打て。',
+      '  flag.txt は rootkit が生きている限り読めない。']});
+  }
+  if(n===1){
+    addFile(root,{name:'README',kind:'text',size:I.ri(40,4000),lines:[
+      '============================================================',
+      ' ~/bin/deckd  // 引いたコマンドが、お前の武器だ。',
+      '============================================================',
+      '[MISSION]',
+      '暴走したサーバー群へ侵入し、最深部 '+HOSTS[FLOORS-1].name+' の /root/flag.txt を読め。',
+      '倒れればセッション切断。最初からやり直しだ。',
+      '',
+      '[EXPLORE] 探索（いつでも実行可能）',
+      '  ls / ls -a / ls -l    周囲を確認する（隠しファイルは -a）',
+      '  cd <dir>              移動する。敵がいれば即座に戦闘へ移行',
+      '  cat <file>            中身を読む（スクリプトは実行前に確認推奨）',
+      '  ps / ps aux           敵プロセスと次の行動（意図）/ ホスト全体の敵と居場所',
+      '  ./<script>.sh         スクリプトを実行（戦闘中でも CPU 消費なし）',
+      '  mv <file> ~           ホームへ退避（次のホストへ持ち越し可能）',
+      '  ssh <host>            鍵 <host>.pem を入手済みなら次のホストへ',
+      '  grep key /var/log/syslog    鍵のありかはログを漁れ',
+      '  grep -r key /var/log        ログは 1 つとは限らない。まとめて探す',
+      '',
+      '[COMBAT] 戦闘（~/bin = デッキ）',
+      '  毎ターン 5 枚ドロー / CPU 上限 3。手札のコマンドのみ実行可能。',
+      '  kill <PID>            手札のコマンドを撃つ（敵 1 体なら PID 省略可）',
+      '  nice | kill <PID>     パイプ（1ターン1回）：右側のコストを -1',
+      '  end                   ターン終了（敵が行動し、次の 5 枚を引く）',
+      '  hand / deck           現在の手札と状況 / デッキ全体を確認',
+      '  cd <dir>              強制離脱（CPU 1。攻撃態勢の敵から被弾・戦利品なし）',
+      '',
+      '[PROCESS] 敵の見分け方（ps の STAT）',
+      '  R 同じ場所 / S 別の場所 / Z -9 の付かない kill 系に強い',
+      '  2 文字目は修飾（N < l s）。意味は cat /proc/<PID>/status の Flags',
+      '',
+      '[UPGRADE] 強化・ビルド',
+      '  ・撃破報酬: apt install で新コマンドを 1 つ獲得',
+      '  ・オプション: 拡張子 .1（man ページ）を cat すると習得（例: kill -9）',
+      '  ・ホスト到着ボーナス（各ホスト 1 回・どれか 1 つ無料）: sleep / apt upgrade / apt remove',
+      '',
+      '[MIRROR] 闇市場（ショップ）',
+      '  ・各ホストに mirror ディレクトリが存在（grep mirror /var/log/syslog）',
+      '  ・敵の撃破や wallet.dat の cat でクレジット (cr) を獲得',
+      '  ・mirror 内では cr を消費して apt install / upgrade / remove が可能',
+      '  ・apt list で在庫と価格を確認',
+      '',
+      '------------------------------------------------------------',
+      '> まずは `grep key /var/log/syslog` か `ls -a` で足掛かりを探せ。']});
+  }
+
+  // 7. apt ミラー: 親は深さ 2 以下の部屋（/var/log と /etc/cron.d を除く）。部屋に数えない。品ぞろえはカード 5 種とスクリプト 2 種
+  const mpar=X.pick(rooms.filter(d=>depthOf(d.path)<3&&!d.tags.includes('log')&&!d.tags.includes('cron')));
+  const mdir=addDir(join(mpar.path,'mirror'),['mirror']);
+  const cards=[]; { const ks=Object.keys(SHOP_W); let g=0; while(cards.length<5&&g++<200){ const c=X.weighted(ks,x=>SHOP_W[x]); if(!cards.includes(c)) cards.push(c); } }
+  const mirror={dir:mdir.id,
+    cards:cards.map(c=>({cmd:c,price:Math.round(PRICE[c]*(0.9+X.rnd()*0.25)/5)*5})),
+    items:X.shuffle(Object.keys(ITEM_PRICE)).slice(0,2).map(e=>({effect:e,price:ITEM_PRICE[e]}))};
+
+  // 8. 演出: syslog（必ず入れる行: 鍵の手がかりか誘導行、apt ミラー、隠しプロセス、最強の敵、cron 湧き 3 行）、役割のログ（core 以外。役割の雑音 8〜12 行）、ログイン表示
+  //    cron 湧きの行は /usr/sbin/<種> を実行する（--cwd は書かない）。雑音の CRON 行は run-parts なので見分けられる
+  const pathOf=id=>dirs[id].path, hints=[], keyLines=[];
+  if(mission){
+    const kp=pathOf(mission.dir);
+    const line=mission.guard==='keeper'?'audit['+F.ri(300,999)+']: key for '+next+' is held by daemon['+procs.find(x=>x.drop).pid+'] in '+kp
+      :mission.hide==='archive'?'backup['+F.ri(300,999)+']: key for '+next+' archived into '+join(kp,files.find(f=>f.dir===mission.dir&&f.kind==='archive'&&f.contains.some(c=>c.t==='key')).name)
+      :'sshd['+F.ri(300,999)+']: key for '+next+' written to '+kp+(mission.hide==='hidden'?' (hidden file)':'');
+    if(mission.clue==='otherlog'){ keyLines.push(line); hints.push(ROUTE_LINE(role.log)); }
+    else hints.push(line);
+  }
+  hints.push('apt['+F.ri(300,999)+']: package mirror is serving at '+mdir.path);
+  if(boss) hints.push('audit['+F.ri(300,999)+']: WARNING: hidden process detected. ps is compromised, check /proc');
+  const strong=procs.filter(x=>!isBoss(x.species)).sort((a,b)=>b.hp-a.hp)[0];
+  if(strong) hints.push('kernel: WARNING: '+strong.species+'['+strong.pid+'] is consuming CPU in '+pathOf(strong.dir));
+  if(cron) for(let i=0;i<3;i++) hints.push('CRON['+F.ri(300,999)+']: (root) CMD (/usr/sbin/'+cron.species+')');
+  const noise=[
+    ()=>'sshd['+F.ri(300,999)+']: Accepted password for '+USER+' from 10.0.'+F.ri(0,9)+'.'+F.ri(2,250)+' port '+F.ri(30000,60000),
+    ()=>'CRON['+F.ri(300,999)+']: (root) CMD (run-parts /etc/cron.hourly)',
+    ()=>'systemd[1]: Started Session '+F.ri(2,90)+' of user '+USER+'.',
+    ()=>'kernel: ['+F.ri(1000,99999)+'.'+F.ri(100,999)+'] eth0: link up, 1000Mbps',
+    ()=>'systemd[1]: logrotate.service: Succeeded.',
+    ()=>'ntpd['+F.ri(300,999)+']: adjusting local clock by 0.'+F.ri(100,999)+'s',
+    ()=>'postfix/qmgr['+F.ri(300,999)+']: queue is empty',
+    ()=>'dhclient['+F.ri(300,999)+']: bound to 10.0.'+F.ri(0,9)+'.'+F.ri(2,250)+' -- renewal in '+F.ri(1000,9000)+' seconds'
+  ];
+  const dpid=F.ri(300,999), roleNoise=()=>F.pick(role.noise)(F,dpid);   // 役割のデーモンの PID はこの階で 1 つ
+  const writeLog=(nm,body,must)=>{   // 雑音の行に必ず入れる行を差し込み、時刻を付けて /var/log に置く
+    must.forEach(h=>body.splice(F.ri(0,body.length),0,h));
+    let mm=F.ri(0,20), hh=F.ri(0,5);
+    const lines=body.map(b=>{ mm+=F.ri(1,6); if(mm>59){ mm-=60; hh++; } return 'Dec  2 '+String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0')+':'+String(F.ri(0,59)).padStart(2,'0')+' '+name+' '+b; });
+    addFile(logD,{name:nm,kind:'text',lines,size:lines.length*72});
+  };
+  const body=[]; for(let i=0;i<16+F.ri(0,6);i++) body.push(F.chance(ROLE_NOISE_P)?roleNoise():F.pick(noise)());
+  writeLog('syslog',body,hints);
+  if(role.log){ const rb=[]; for(let i=F.ri(8,12);i>0;i--) rb.push(roleNoise()); writeLog(role.log,rb,keyLines); }
+  const motd={lastLogin:'Wed Dec  2 0'+F.ri(0,9)+':'+F.ri(10,59), from:'10.0.'+F.ri(0,9)+'.'+F.ri(2,250)};
+
+  // loot は抽選した道具の種類（抽選順。集計用で、buildFloor は使わない）。budget は脅威の予算と帯、実際の合計、部屋ごとの脅威、引き直しの回数、回復量
+  const bn=n>1?B(n):null;
+  return {v:GEN_VERSION,floor:n,attempt,host:{name,role:roleName,next},dirs,mission,procs,mirror,files,motd,loot,
+          budget:{target:bn,lo:bn===null?null:r2(B_LO*bn),hi:bn===null?null:r2(B_HI*bn),used:floorThreat(procs,n,cron,keyDir),tries,heal:healOf({files}),rooms:roomsThreat(procs,n,cron,keyDir)}};
+}
+
+/* ---------- 検証（V1〜V8。違反の一覧を返す） ---------- */
+function validatePlan(P){
+  const v=[], bad=(k,msg)=>v.push(k+': '+msg);
+  const n=P.floor, next=P.host.next, D={}, byPath={};
+  P.dirs.forEach(d=>{ D[d.id]=d; byPath[d.path]=d; });
+  const known=x=>!!SPECIES[x.species], room=d=>d&&isRoom(d);
+  const m=P.mission, cronF=P.files.filter(f=>f.kind==='cron');
+  // V1 目的に届く
+  if(next){
+    const kd=m&&D[m.dir];
+    const holders=P.files.filter(f=>f.kind==='key'&&f.host===next||f.kind==='archive'&&f.contains.some(c=>c.t==='key'&&c.host===next))
+      .concat(P.procs.filter(x=>x.drop&&x.drop.t==='key'&&x.drop.host===next));
+    if(!m||!COMBOS.some(c=>c.clue===m.clue&&c.hide===m.hide&&c.guard===m.guard&&c.points===m.points)) bad('V1','鍵パズルの組 '+(m?m.clue+'/'+m.hide+'/'+m.guard+'（'+m.points+' 点）':'なし')+' が 14 通りにない');
+    else if(!(KEY_POINTS[n-1]||[]).includes(m.points)&&P.attempt!=='fallback') bad('V1','鍵パズルの点数 '+m.points+' が '+n+' 階の目標にない');
+    if(!room(kd)) bad('V1','鍵パズルの部屋がない');
+    if(holders.length!==1) bad('V1','鍵 '+next+'.pem が'+(holders.length?' '+holders.length+' 個ある':'ない'));
+    holders.forEach(h=>{ const d=D[h.dir];
+      if(kd&&d!==kd) bad('V1','鍵が mission の部屋 '+kd.path+' ではなく '+(d?d.path:'#'+h.dir)+' にある');
+      const form=h.drop?'keeper':h.kind==='archive'?'archive':h.name[0]==='.'?'hidden':'plain', want=m&&(m.guard==='keeper'?'keeper':m.hide);
+      if(m&&form!==want) bad('V1','鍵の置き方が '+form+'（mission は '+want+'）');
+      if(form==='archive'&&!h.contains.some(c=>c.t==='script'&&c.effect==='potion'&&!c.infected)) bad('V1','鍵のアーカイブ '+h.name+' に clean な potion がない'); });
+    const gs=P.procs.filter(x=>x.guard), gn=m&&m.guard==='keeper'?1:m&&m.guard==='ambush'?2:0;
+    if(gs.length!==gn||gs.some(x=>!m||x.guard!==m.guard||x.dir!==m.dir||(x.affix||[]).length||(x.guard==='keeper')!==!!x.drop||(x.guard==='keeper'&&x.species!=='daemon'))) bad('V1','番人が mission（'+(m?m.guard:'-')+'）と合わない');
+  } else {
+    if(m) bad('V1','最終階に鍵パズルがある');
+    const rt=byPath['/root'];
+    if(!rt||!rt.tags.includes('boss')) bad('V1','/root がない');
+    else {
+      if(!P.files.some(f=>f.dir===rt.id&&f.kind==='flag'&&f.name==='flag.txt')) bad('V1','/root/flag.txt がない');
+      if(!P.procs.some(x=>x.dir===rt.id&&known(x)&&isBoss(x.species))) bad('V1','/root に rootkit がいない');
+    }
+  }
+  // V2 PID
+  const seen=new Set();
+  P.procs.forEach(x=>{ if(!Number.isInteger(x.pid)||x.pid<300||x.pid>9899) bad('V2','PID '+x.pid+' が 300〜9899 の外'); if(seen.has(x.pid)) bad('V2','PID '+x.pid+' が重複'); seen.add(x.pid); });
+  // V3 ログ
+  const logD=byPath['/var/log'], logFiles=logD?P.files.filter(f=>f.dir===logD.id&&f.kind==='text'):[], logOf=nm=>logFiles.find(f=>f.name===nm), role=ROLES[P.host.role];
+  const sys=logOf('syslog'), md=P.mirror&&D[P.mirror.dir];
+  if(!sys) bad('V3','/var/log/syslog がない');
+  if(role&&role.log&&!logOf(role.log)) bad('V3','役割のログ /var/log/'+role.log+' がない');
+  const all=(re)=>logFiles.reduce((a,f)=>a.concat(f.lines.filter(l=>re.test(l)).map(l=>({f:f.name,l}))),[]);
+  if(next&&m&&D[m.dir]){
+    const kd=D[m.dir], ln=m.clue==='otherlog'?role&&role.log:'syslog', log=ln&&logOf(ln);
+    const arcs=P.files.filter(f=>f.dir===kd.id&&f.kind==='archive').map(f=>join(kd.path,f.name)), kp=P.procs.find(x=>x.drop&&x.guard==='keeper');
+    const isKey=l=>l.includes('key for '+next+' ');
+    if(!log) bad('V3','手がかりのログ（'+m.clue+'）がない');
+    else if(!log.lines.some(l=>isKey(l)&&l.split(' ').some(t=>m.hide==='archive'?arcs.includes(t):t===kd.path)&&(m.guard!=='keeper'||kp&&l.includes('daemon['+kp.pid+']')))) bad('V3',ln+' に key for '+next+' と鍵の場所'+(m.guard==='keeper'?'と番人の PID':'')+'を含む行がない');
+    const route=l=>m.clue==='otherlog'&&/key events are routed to/.test(l)&&l.includes('/var/log/'+ln);
+    if(m.clue==='otherlog'&&!(sys||{lines:[]}).lines.some(route)) bad('V3','syslog に key と /var/log/'+ln+' を含む誘導行がない');
+    all(/key/).forEach(x=>{ if(!(isKey(x.l)&&x.f===ln)&&!(route(x.l)&&x.f==='syslog')) bad('V3','/var/log/'+x.f+' に鍵の行でも誘導行でもない key の行がある: '+x.l); });
+    if(all(/key for /).filter(x=>x.f===ln).length!==1) bad('V3','鍵の行が '+ln+' にちょうど 1 行ではない');
+  } else if(all(/key/).length) bad('V3','最終階のログに key の行がある');
+  const ml=all(/mirror/);
+  if(ml.length!==1||ml[0].f!=='syslog'||!md||!ml[0].l.endsWith(' '+md.path)) bad('V3','mirror を含む行が syslog の apt ミラーの行 1 行ではない');
+  const cl=all(/\/usr\/sbin\//);
+  if(cl.length!==(cronF.length?3:0)||cl.some(x=>x.f!=='syslog'||/--cwd/.test(x.l)||!cronF.some(f=>x.l.includes('/usr/sbin/'+f.species+')')))) bad('V3','/usr/sbin/ を含む行が cron の 3 行ではない');
+  const hl=all(/hidden process/);
+  if(hl.length!==(next?0:1)||hl.some(x=>x.f!=='syslog')) bad('V3','隠しプロセスの行が'+(next?'ある':' syslog に 1 行ではない'));
+  // V4 生成時点で 1 部屋の敵は 2 体以下。ambush の鍵の部屋は待ち伏せの 2 体だけ。apt ミラーには敵がいない
+  P.dirs.forEach(d=>{ const c=P.procs.filter(x=>x.dir===d.id).length; if(c>2) bad('V4',d.path+' に敵が '+c+' 体'); if(c&&d.tags.includes('mirror')) bad('V4','apt ミラーに敵がいる'); });
+  if(next&&m&&m.guard==='ambush'&&P.procs.some(x=>x.dir===m.dir&&x.guard!=='ambush')) bad('V4','ambush の部屋に待ち伏せ以外の敵がいる');
+  // V5 難易度
+  const ps=P.procs.filter(known), normal=ps.filter(x=>x.guard!=='keeper'&&!isBoss(x.species));
+  ps.forEach(x=>{ const a=x.affix||[];
+    if(a.length>1||a.some(k=>!AFFIX[k])) bad('V5',x.species+'['+x.pid+'] の修飾が不正');
+    else if(a.length&&(x.guard||isBoss(x.species)||AFFIX[a[0]].minFloor>n)) bad('V5',x.species+'['+x.pid+'] に付けられない修飾 '+a[0]);
+    else if(a[0]==='s'&&ps.filter(y=>y.dir===x.dir).length<2) bad('V5','s の付いた '+x.species+'['+x.pid+'] の部屋にほかの敵がいない'); });
+  if(n===1){ if(normal.length!==3) bad('V5','1 階の通常の敵が '+normal.length+' 体'); if(ps.some(x=>(x.affix||[]).length)) bad('V5','1 階に修飾がある'); }
+  else {
+    if(normal.length!==2+n) bad('V5','通常の敵が '+normal.length+' 体（2 + n = '+(2+n)+'）');
+    const cr=cronF[0]&&SPECIES[cronF[0].species]?{species:cronF[0].species}:null;
+    const t=floorThreat(ps,n,cr,m?m.dir:null), lo=B_LO*B(n), hi=B_HI*B(n);
+    if(t<lo-1e-9||t>hi+1e-9) bad('V5','脅威の合計 '+t.toFixed(2)+' が '+lo.toFixed(2)+'〜'+hi.toFixed(2)+' の外');
+    const am=ps.filter(x=>x.guard==='ambush');
+    if(am.length===2){
+      const at=roomThreat(am.map(x=>({species:x.species,affix:[]})),n), one=sp=>roomThreat([{species:sp,affix:[]}],n);
+      const low=Math.min(...Object.keys(SPECIES).filter(k=>spawnWeight(SPECIES[k],n)>0).map(one));
+      if(at>AMBUSH_MAX*B(n)+1e-9&&!am.every(x=>one(x.species)===low)) bad('V5','ambush の部屋の脅威 '+at.toFixed(2)+' が '+(AMBUSH_MAX*B(n)).toFixed(2)+' を超える');
+    }
+  }
+  // V6 回復保証
+  if(n>=2){ const h=healOf(P); if(h<HEAL_MIN) bad('V6','回復量 '+h+' が保証 '+HEAL_MIN+' より少ない'); }
+  // V7 構築できる
+  if(!byPath['/']||!byPath['/'].tags.includes('root')) bad('V7','/ がない');
+  if(Object.keys(D).length!==P.dirs.length||Object.keys(byPath).length!==P.dirs.length) bad('V7','dir の id かパスが重複');
+  P.dirs.forEach(d=>{ if(d.path!=='/'&&!byPath[parentPath(d.path)]) bad('V7',d.path+' の親がない'); if(depthOf(d.path)>4) bad('V7',d.path+' が深さ 4 を超える'); if(d.locked) bad('V7',d.path+' に鍵がかかっている'); });
+  const names=new Set();
+  P.files.forEach(f=>{
+    const d=D[f.dir]; if(!d){ bad('V7',f.name+' の部屋 #'+f.dir+' がない'); return; }
+    const p=join(d.path,f.name);
+    if(names.has(p)||byPath[p]) bad('V7',p+' が重複'); names.add(p);
+    if(depthOf(p)>4) bad('V7',p+' が深さ 4 を超える');
+    if(d.tags.includes('mirror')) bad('V7','apt ミラーにファイル '+f.name+' がある');
+    if(d.tags.includes('log')&&f.kind==='text'&&/前任者/.test((f.lines||[])[0]||'')) bad('V7','前任者のメモが /var/log にある');
+  });
+  P.procs.forEach(x=>{ if(!known(x)) bad('V7','未知の種 '+x.species); else if(!D[x.dir]) bad('V7',x.species+'['+x.pid+'] の部屋 #'+x.dir+' がない'); else if(x.hp!==hpOf(x.species,n)||x.bonus!==bonusOf(x.species,n)) bad('V7',x.species+'['+x.pid+'] の HP か bonus が階の値と違う'); });
+  const mds=P.dirs.filter(d=>d.tags.includes('mirror'));
+  if(mds.length!==1||!P.mirror||P.mirror.dir!==mds[0].id) bad('V7','mirror タグのディレクトリがちょうど 1 つではない');
+  else {
+    const par=byPath[parentPath(mds[0].path)];
+    if(!room(par)||depthOf(par.path)>2||par.tags.includes('log')||par.tags.includes('cron')) bad('V7','apt ミラーの親 '+(par?par.path:'?')+' が置ける部屋ではない');
+    const cs=P.mirror.cards.map(c=>c.cmd), is=P.mirror.items.map(c=>c.effect), okp=x=>Number.isInteger(x.price)&&x.price>0&&x.price%5===0;
+    if(cs.length!==5||new Set(cs).size!==5||cs.some(c=>!SHOP_W[c])||!P.mirror.cards.every(okp)) bad('V7','apt ミラーのカードが重複のない 5 種・5 の倍数の値段ではない');
+    if(is.length!==2||new Set(is).size!==2||is.some(e=>!ITEM_PRICE[e])||!P.mirror.items.every(okp)) bad('V7','apt ミラーのスクリプトが重複のない 2 種ではない');
+  }
+  // V8 cron
+  if(cronF.length>1) bad('V8','cron が 2 個以上ある');
+  cronF.forEach(f=>{ const d=D[f.dir];
+    if(n<CRON.minFloor||n>CRON.maxFloor) bad('V8',n+' 階に cron がある');
+    if(!d||d.path!=='/etc/cron.d') bad('V8','cron '+f.name+' が /etc/cron.d にない');
+    if(!m||f.target!==m.dir) bad('V8','cron '+f.name+' の湧き先が鍵の部屋ではない');
+    if(!CRON.species.includes(f.species)||f.every!==CRON.every[f.species]||f.name!==f.species) bad('V8','cron '+f.name+' の種か間隔が CRON と違う'); });
+  P.dirs.forEach(d=>{ if(byPath[parentPath(d.path)]&&byPath[parentPath(d.path)].tags.includes('cron')&&d.path!=='/') bad('V8','/etc/cron.d の下にディレクトリ '+d.path+' がある'); });
+  return v;
+}
+
+// 作り直しを含めて採用する計画を決める。retryViolations は捨てた試行ごとの違反
+function genPlan(seed,n){
+  const retryViolations=[];
+  for(let a=0;a<MAX_ATTEMPTS;a++){
+    const plan=planFloor(seed,n,a), v=validatePlan(plan);
+    if(!v.length) return {plan,attempts:a+1,fallback:false,retryViolations};
+    retryViolations.push(v);
+  }
+  return {plan:fallbackPlan(seed,n),attempts:MAX_ATTEMPTS,fallback:true,retryViolations};
+}
+
+return {GEN_VERSION,USER,FLOORS,MAX_ATTEMPTS,BAND_TRIES,hash32,makeRng,stream,hostList,isRoom,SPECIES,spawnWeight,hpOf,bonusOf,movesOf,AFFIX,AFFIX_P,CRON,LOOT,MAN_W,ARCHIVE_LOOT,HEAL,HEAL_MIN,SHOP_W,PRICE,ITEM_PRICE,SPLIT_W,
+        ROLES,ROLE_NOISE_P,COMBOS,KEY_POINTS,AMBUSH_MAX,ROUTE_LINE,TIPS,DMG,BLK,LEAK,RES,roomThreat,roomsThreat,floorThreat,T_REF,BUDGET_K,B_LO,B_HI,B,healOf,planFloor,validatePlan,fallbackPlan,genPlan};
+})();
+
+function createGame(seed,options){
+'use strict';
+seed=seed>>>0;
+const OPT=options||{};
+const USER=GEN.USER, QUOTA=6, FLOORS=GEN.FLOORS, GEN_VERSION=GEN.GEN_VERSION;
+
+/* ---------- 乱数 ----------
+   各階の中身は GEN の系列（シード・階・用途・試行番号）で決まり、打ち方によらない。
+   プレイ中の乱数（山札のシャッフル、watch の対象、敵の移動、撃破時の cr とドロップ、戦利品 3 択、プレイ中に生まれる敵の PID）は RC の 1 本 */
+const RC=GEN.makeRng(GEN.hash32(seed,GEN_VERSION,'combat')), {rnd,ri,pick,chance,shuffle}=RC;
+const HS=GEN.stream(seed,0,'host',0);
 
 /* ---------- 定義 ---------- */
-const HOSTS=(()=>{ const pool=shuffle(['web','db','mail','batch','cache','proxy','auth','build','backup']); return [0,1,2,3].map(i=>pool[i]+'0'+(i+1)).concat(['core05']); })();
-const SUBS=['cache','lib','spool','backup','www','db','run','lock','share','local','bin','conf.d','data','old','tmp','archive'];
-// 敵。moves を順番に繰り返す。a=攻撃 g=ガード b=自己強化 fork summon curse idle
-const EN={
-  bug:       {hp:12, cr:[8,12], moves:[{t:'a',n:5},{t:'a',n:7}], info:'ありふれたバグ。'},
-  worm:      {hp:16, cr:[10,14], moves:[{t:'a',n:6},{t:'a',n:6},{t:'b',n:3}], move:'hunt', info:'一度気づくと追ってくる。ときどき自分を強化する。'},
-  zombie:    {hp:24, cr:[14,18], moves:[{t:'idle'},{t:'a',n:12}], resist:true, info:'-9 の付かない kill 系は半分しか効かない。'},
-  forkbomb:  {hp:8, cr:[4,7],  moves:[{t:'fork'},{t:'a',n:4}], info:'放っておくと増える。'},
-  daemon:    {hp:34, cr:[28,36], moves:[{t:'a',n:10},{t:'g',n:10},{t:'a',n:16}], info:'常駐する強敵。'},
-  oom_killer:{hp:55, cr:[40,50], moves:[{t:'a',n:14}], move:'hunt', fast:true, info:'長居する者を狩りに来る。'},
-  rootkit:   {hp:185,moves:[{t:'a',n:14},{t:'summon'},{t:'a',n:9,x:2},{t:'g',n:15},{t:'curse',n:2},{t:'b',n:4}], boss:true, info:'すべての元凶。'}
+const HOSTS=GEN.hostList(HS);   // [{name, role}]
+const SPECIES=GEN.SPECIES, AFFIX=GEN.AFFIX;
+// 特性。種が名前で持ち、フラグを敵ごとの def に写す
+//   hunt: 一度気づくと寄ってくる / fast: 気づいていなくても寄ってくる / resist: -9 の付かない kill 系を半分にする（ps の STAT は Z）
+//   stealth: ps・killall・補完・ステージに姿を出さない / boss: 生きている間は flag.txt をロックする。cr とドロップなし
+const TRAITS={
+  hunt:{move:'hunt'}, fast:{fast:true},
+  resist:{resist:true,stat:'Z',note:pr=>pr.name+' は -9 の付かないシグナルを半分無視した。'},
+  stealth:{hidden:true}, boss:{boss:true}
 };
-const ENEMY_TABLE=[null,
-  ['bug','bug','bug','worm'],
-  ['bug','bug','worm','worm','zombie','forkbomb'],
-  ['bug','worm','worm','zombie','zombie','forkbomb','daemon'],
-  ['worm','worm','zombie','zombie','forkbomb','daemon','daemon'],
-  ['worm','worm','zombie','zombie','forkbomb','daemon','daemon']];
-const ITEM_TABLE=['potion','potion','potion','coin','coin','bomb','bomb','firewall','firewall','patch','man','man','man','archive'];
+function defOf(name,affix){   // 敵ごとの写し。moves は修飾で変換したもの
+  const sp=SPECIES[name], d={hp:sp.hp,cr:sp.cr,info:sp.info,moves:GEN.movesOf(name,affix)};
+  sp.traits.forEach(t=>Object.assign(d,TRAITS[t]));
+  return d;
+}
 const SCRIPT_BODY={
   potion:  ['# 回復スクリプト','hp --restore 12'],
   elixir:  ['# 完全回復スクリプト','hp --restore-all'],
@@ -265,33 +840,15 @@ const CARD_CLS={atk:'k-atk',skl:'k-skl',pow:'k-pow',curse:'k-curse'};
 const POOL=[['kill',6],['nice',6],['pkill',6],['renice',5],['strace',5],['top',5],['killall',3],['ulimit',3],['xargs',3],['!!',3],['watch',1.5],['sudo',1.5]];
 const HAND=5, CPU=3;
 // apt ミラー（ショップ）の値段。単位はクレジット (cr)
-const PRICE={kill:30,nice:30,pkill:30,renice:35,strace:35,top:40,killall:55,ulimit:55,xargs:55,'!!':60,watch:100,sudo:95};
-const ITEM_PRICE={potion:30,firewall:35,bomb:40,elixir:75};
 const ITEM_NOTE={potion:'HP を 12 回復するスクリプト',firewall:'ブロックを張るスクリプト',bomb:'その場の敵全体に 12 ダメージのスクリプト',elixir:'HP を全回復するスクリプト'};
 const UPGRADE_PRICE=50, REMOVE_PRICE=40, REMOVE_STEP=15;
-const TIPS=[
-  '戦闘中に打てるのは手札のコマンドだけ。CPU を使い切ったら end。',
-  'パイプは 1 ターンに 1 回。右側のコマンドのコストが 1 下がる。',
-  'zombie には -9 の付いた kill 系でないと半分しか効かない。',
-  '怪しいスクリプトは cat で中身を読め。curl | sh と書いてあったら実行するな。',
-  'find / -name "*.pem" で鍵を探せる。隠しファイルも見つかる。',
-  'forkbomb は増える前に killall でまとめて叩け。',
-  'sudo kill 1234 のように頭に付けると、その 1 回の効果が 2 倍になる。',
-  'cd で戦闘から逃げられる。CPU を 1 使い、攻撃態勢の敵には殴られる。',
-  'ps で敵の次の行動が見える。攻撃が来ないターンは守らなくていい。',
-  '長居すると oom_killer が来る。用が済んだら ssh で先へ進め。',
-  '名前が .1 で終わるファイルは man ページ。cat で読むとオプションを覚える。',
-  'デッキは薄いほど強いカードが回る。apt remove も立派な強化だ。',
-  'スクリプト（アイテム）は戦闘中でも CPU を使わない。',
-  '各ホストのどこかに apt ミラー（mirror）がある。クレジットでコマンドの購入・強化・削除ができる。場所は grep mirror /var/log/syslog。',
-  'wallet.dat を cat するとクレジットが手に入る。'
-];
 const MAN={
   ls:    ['ls [-a] [-l] [path]','あたりを見る。-a で隠しファイル、-l で権限と所有者。ターンを消費しない。'],
   cd:    ['cd [dir]','移動する（1ターン）。敵のいる場所に入ると戦闘になる。戦闘中に使うと逃走（CPU 1。攻撃態勢の敵には殴られ、戦利品は出ない）。'],
   pwd:   ['pwd','現在地を表示する。'],
   cat:   ['cat <file>...','ファイルを読む（1ターン）。スクリプトの中身を確かめたり、man ページ（*.1）を読んでオプションを覚えたりできる。'],
-  ps:    ['ps [aux]','この場所にいるプロセス（敵）と次の行動を一覧する。ps aux でホスト全体。'],
+  ps:    ['ps [aux]','この場所にいるプロセス（敵）と次の行動を一覧する。ps aux でホスト全体。STAT は R 同じ場所 / S 別の場所 / Z -9 の付かない kill 系に強い。2 文字目は修飾で、N 低優先度（攻撃のあと 1 回休む）/ < 高優先度（戦闘開始時に先に動く）/ l マルチスレッド（-9 以外でとどめを刺すと分裂）/ s セッションリーダー（同室の攻撃 +2。倒すと残りが 1 回止まる）。くわしくは cat /proc/<PID>/status の Flags。'],
+  cron:  ['/etc/cron.d','ここにファイルがある限り、書かれたプロセスが --cwd の場所（鍵の部屋）に一定ターンごとに湧く。cat で中身を確かめ、rm で消すか /etc/cron.d の外へ mv すれば止まる。湧いた敵はクレジットも戦利品も落とさない。'],
   end:   ['end','ターンを終える。手札を捨て、敵が行動し、次のターンに 5 枚引く。'],
   hand:  ['hand','手札・CPU・ブロック・敵の次の行動を表示する。'],
   deck:  ['deck','デッキ（~/bin に入っているコマンド）を表示する。ls ~/bin でも見られる。'],
@@ -304,7 +861,7 @@ const MAN={
   rm:    ['rm <file>','ファイルを消す（1ターン）。戦闘中は rm core で手札の core を廃棄できる（CPU 1）。'],
   tar:   ['tar -xf <archive> / tar -tf <archive>','アーカイブを今いる場所に展開する。-tf で中身の確認だけ。'],
   find:  ['find [path] [-name pattern] [-type f|d]','配下を走査する（2ターン）。隠しファイルも見つかる。'],
-  grep:  ['grep [-i] [-n] [-v] [-c] [-r] <pattern> [file]','行を絞り込む。ログから手がかりを探すのに使う。'],
+  grep:  ['grep [-i] [-n] [-v] [-c] [-r] <pattern> [file]','行を絞り込む。ログから手がかりを探すのに使う。-r はディレクトリの下をまとめて探す（2 ターン）。例: grep -r key /var/log'],
   head:  ['head [-n N] [file]','先頭 N 行（既定 10）。'],
   tail:  ['tail [-n N] [file]','末尾 N 行（既定 10）。'],
   wc:    ['wc [-l] [file]','行数を数える。'],
@@ -322,13 +879,13 @@ const MAN={
   man:   ['man <command>','コマンドの説明を表示する。デッキのコマンドなら効果とオプションが出る。'],
   help:  ['help','コマンド一覧を表示する。'],
   hint:  ['hint [on|off]','いまの状況に合わせたヒントを出す。1回目はぼかした手がかり、続けてもう一度打つと具体的な次の一手。'],
-  reboot:['reboot [-f] [seed]','新しいランを始める。プレイ中は -f が必要。seed を指定すると同じダンジョンを再現できる。']
+  reboot:['reboot [-f] [seed]','新しいランを始める。プレイ中は -f が必要。seed を指定すると、同じ生成版（seed の後ろの g の数字）なら同じダンジョンを再現できる。']
 };
 
 /* ---------- 状態 ---------- */
 const G={seed, floor:1, hp:50, maxhp:50, str:0, turns:0, kills:0,
          over:false, won:false, cause:'', cwd:null, prev:null, host:null, home:null, history:[], pid:0, reboot:null,
-         tut:{ls:false,know:false,stall:0,level:0,prog:false,off:false},
+         tut:{ls:false,know:false,route:false,stall:0,level:0,prog:false,off:false},
          deck:[], cardId:0, C:null, reward:null, maint:false, preblock:0, cr:40, removals:0};
 let E=null;           // 実行中コマンドの出力バッファ
 let usedPids=new Set();
@@ -344,7 +901,7 @@ function plain(line){ return line.map(s=>s[0]).join(''); }
 
 /* ---------- 仮想ファイルシステム ---------- */
 function mkdir(parent,name,opt){ const d=Object.assign({type:'dir',name,parent,children:[],locked:false,visited:false,seen:false},opt||{}); if(parent) parent.children.push(d); return d; }
-function mkfile(parent,name,kind,opt){ const f=Object.assign({type:'file',name,parent,kind,exec:false,size:ri(40,4000)},opt||{}); if(parent) parent.children.push(f); return f; }
+function mkfile(parent,name,kind,opt){ const f=Object.assign({type:'file',name,parent,kind,exec:false,size:256},opt||{}); if(parent) parent.children.push(f); return f; }
 function child(dir,name){ return dir.children.find(c=>c.name===name); }
 function detach(n){ const i=n.parent.children.indexOf(n); if(i>=0) n.parent.children.splice(i,1); }
 function pathParts(n){ const a=[]; while(n&&n.parent){ a.unshift(n.name); n=n.parent; } return a; }
@@ -374,25 +931,13 @@ function resolve(s){ return walk(norm(s)); }
 const EMSG={noent:'そのようなファイルやディレクトリはありません', perm:'許可がありません', notdir:'ディレクトリではありません', isdir:'ディレクトリです'};
 
 /* ---------- アイテムとカード ---------- */
-function makeScript(dir,effect,clean){
-  return mkfile(dir,uniq(dir,effect,'.sh'),'script',{effect, exec:clean?true:!chance(0.3), infected:!clean&&G.floor>=2&&chance(0.15), size:ri(80,900)});
+function makeScript(dir,effect,o){   // プレイ中に生まれるスクリプト（ドロップ、購入、起動時の potion）は clean でサイズ 256。計画やアーカイブ由来は o の値を使う
+  return mkfile(dir,uniq(dir,effect,'.sh'),'script',Object.assign({effect,exec:true,infected:false,size:256},o||{}));
 }
 function makeKey(dir,name,host){ return mkfile(dir,child(dir,name)?uniq(dir,name.replace(/\.pem$/,''),'.pem'):name,'key',{host,size:1675}); }
 function spawnSpec(dir,spec){
   if(spec.t==='key') return makeKey(dir,spec.name,spec.host);
-  if(spec.t==='script') return makeScript(dir,spec.effect,spec.clean);
-}
-function placeItem(dir,kind){
-  if(kind==='coin') return mkfile(dir,uniq(dir,'wallet','.dat'),'coin',{amount:ri(15,30),size:ri(200,900)});
-  if(kind==='man'){
-    const cmd=pick(['kill','kill','kill','nice','nice','strace','pkill','killall','ulimit','renice','top','xargs','watch']);
-    return mkfile(dir,uniq(dir,cmd,'.1'),'man',{cmd,size:ri(900,4000)});
-  }
-  if(kind==='archive'){
-    const pool=['potion','potion','bomb','firewall','patch','elixir'];
-    return mkfile(dir,uniq(dir,'loot','.tar.gz'),'archive',{contains:[{t:'script',effect:pick(pool)},{t:'script',effect:pick(pool)}],size:ri(4000,90000)});
-  }
-  return makeScript(dir,kind,false);
+  if(spec.t==='script') return makeScript(dir,spec.effect,spec.exec===undefined?null:{exec:spec.exec,infected:!!spec.infected,size:spec.size||256});
 }
 function scriptLines(f){
   const a=['#!/bin/sh'];
@@ -432,18 +977,10 @@ function about(){
   p('');
   p('deckd は ~/bin のコマンドを切り混ぜて、毎ターン 5 枚を手元に配るデーモン。');
   p('戦闘中に打てるのは、deckd が配った手札だけ。オプションを覚えたコマンドは強くなる。');
-  p('デッキ '+G.deck.length+' 枚 / seed '+G.seed+'   中身は ls ~/bin か deck','dim');
+  p('デッキ '+G.deck.length+' 枚 / seed '+G.seed+' (g'+GEN_VERSION+')   中身は ls ~/bin か deck','dim');
 }
 
 /* ---------- apt ミラー（ショップ） ---------- */
-function makeShop(){
-  const w=[['kill',3],['nice',3],['pkill',4],['renice',4],['strace',4],['top',5],['killall',5],['ulimit',5],['xargs',5],['!!',4],['watch',3],['sudo',3]];
-  const sum=w.reduce((s,x)=>s+x[1],0), cards=[]; let guard=0;
-  while(cards.length<5&&guard++<80){ let r=rnd()*sum; const c=(w.find(x=>(r-=x[1])<0)||w[0])[0]; if(!cards.includes(c)) cards.push(c); }
-  const items=shuffle(['potion','firewall','bomb','elixir']).slice(0,2);
-  return {cards:cards.map(c=>({cmd:c,price:Math.round(PRICE[c]*(0.9+rnd()*0.25)/5)*5,sold:false})),
-          items:items.map(e=>({effect:e,price:ITEM_PRICE[e],sold:false}))};
-}
 function removePrice(){ return REMOVE_PRICE+REMOVE_STEP*G.removals; }
 function shopLines(){
   const sh=G.cwd.shop, a=[], pay=n=>[(n+' cr').padStart(7)+'  ',G.cr>=n?'warn':'dim'];
@@ -459,164 +996,72 @@ function shopLines(){
 
 /* ---------- プロセス（敵） ---------- */
 function newPid(){ let x; do{ x=ri(300,9899); }while(usedPids.has(x)); usedPids.add(x); return x; }
-function spawn(name,dir,extra){
-  const def=EN[name], n=G.floor;
-  let hp=def.hp;
-  if(name==='bug'||name==='worm'||name==='zombie') hp+=3*(n-1);
-  if(name==='forkbomb') hp+=n-1;
-  if(name==='daemon') hp+=5*(n-1);
-  const pr=Object.assign({pid:newPid(),name,def,hp,maxhp:hp,bonus:def.boss?0:Math.floor((n-1)/2),buff:0,block:0,weakT:0,weakN:0,vulnT:0,mi:0,dir,aware:false,hidden:false},extra||{});
+// 敵を 1 体作る。計画の敵は o に pid・hp・bonus・affix を持つ。プレイ中に生まれる敵（fork・summon・分裂・cron・oom_killer）は RC で PID を引く
+function spawn(name,dir,o){
+  o=o||{}; const affix=o.affix||[], def=defOf(name,affix), n=G.floor, hp=o.hp||GEN.hpOf(name,n);
+  const pr=Object.assign({pid:0,name,def,hp,maxhp:hp,bonus:GEN.bonusOf(name,n),buff:0,block:0,weakT:0,weakN:0,vulnT:0,mi:0,dir,aware:false,hidden:!!def.hidden,affix,aura:0,stun:0,half:false,born:false,drop:null},o);
+  if(pr.pid) usedPids.add(pr.pid); else pr.pid=newPid();
   G.host.procs.push(pr);
   return pr;
 }
+function hasAffix(pr,k){ return !!pr.affix&&pr.affix.includes(k); }
+function affixMark(pr){ return pr.affix&&pr.affix.length?' '+pr.affix.join(''):''; }
 function tag(pr){ return pr.name+'['+pr.pid+']'; }
 function nameOf(pr){ return pr.hidden?'見えない何か':tag(pr); }
 function here(){ return G.host.procs.filter(x=>x.dir===G.cwd); }
 function visible(){ return here().filter(x=>!x.hidden); }
 function bossAlive(){ return G.host.procs.some(x=>x.def.boss); }
 
-/* ---------- 階層生成 ---------- */
+/* ---------- 階層生成 ----------
+   計画（GEN.genPlan）を実体にする。buildFloor は乱数を使わない */
 function genFloor(n){
-  G.floor=n; G.tut.know=false; G.tut.stall=0; G.tut.level=0;
-  const H={name:HOSTS[n-1], next:HOSTS[n]||null, procs:[], turns:0, oom:false, oomAt:55+8*n};
+  buildFloor((OPT.plan&&OPT.plan(n))||(OPT.fallback?GEN.fallbackPlan(seed,n):GEN.genPlan(seed,n).plan));
+  if(OPT.onFloor) OPT.onFloor(G);
+}
+function buildFloor(plan){
+  const n=plan.floor;
+  G.floor=n; G.tut.know=false; G.tut.route=false; G.tut.stall=0; G.tut.level=0;
+  const H={name:plan.host.name, role:plan.host.role, next:plan.host.next, procs:[], turns:0, oom:false, oomAt:55+8*n, motd:plan.motd, plan, cron:null, key:null, shop:null};
   G.host=H;
+  usedPids=new Set([G.pid]);
   const root=mkdir(null,''); H.root=root;
   mkdir(root,'proc',{virtual:true});
   const homeP=mkdir(root,'home');
   G.home.parent=homeP; homeP.children.push(G.home);
-  const varD=mkdir(root,'var'), logD=mkdir(varD,'log');
-  const rooms=[varD,logD];
-  shuffle(['etc','tmp','opt','srv','usr','mnt']).slice(0,2+ri(0,1)+(n>=3?1:0)).forEach(t=>rooms.push(mkdir(root,t)));
-  const total=5+n+ri(0,2);
-  let guard=0;
-  while(rooms.length<total&&guard++<300){
-    const par=pick(rooms.filter(d=>depthOf(d)<3));
-    const names=SUBS.filter(x=>!child(par,x));
-    if(names.length) rooms.push(mkdir(par,pick(names)));
-  }
-  H.rooms=rooms;
-  const leaves=rooms.filter(d=>d!==logD&&!d.children.some(c=>c.type==='dir'));
-  const hints=[];
-
-  // 次のホストへの鍵
-  if(H.next){
-    const kd=pick(leaves.length?leaves:rooms), kname=H.next+'.pem';
-    const mode=n===1?'plain':n===2?'hidden':pick(['hidden','archive','keeper']);
-    if(mode==='plain'){ H.key={mode,dir:kd,node:makeKey(kd,kname,H.next)}; hints.push('sshd['+ri(300,999)+']: key for '+H.next+' written to '+pathStr(kd)); }
-    else if(mode==='hidden'){ H.key={mode,dir:kd,node:makeKey(kd,'.'+kname,H.next)}; hints.push('sshd['+ri(300,999)+']: key for '+H.next+' written to '+pathStr(kd)+' (hidden file)'); }
-    else if(mode==='archive'){
-      const a=mkfile(kd,uniq(kd,'backup','.tar.gz'),'archive',{contains:[{t:'key',name:kname,host:H.next},{t:'script',effect:'potion',clean:true}],size:ri(9000,90000)});
-      H.key={mode,dir:kd,node:a};
-      hints.push('backup['+ri(300,999)+']: key for '+H.next+' archived into '+pathStr(kd)+'/'+a.name);
-    } else {
-      const d=spawn('daemon',kd); d.drop={t:'key',name:kname,host:H.next}; H.key={mode,dir:kd,proc:d};
-      hints.push('audit['+ri(300,999)+']: key for '+H.next+' is held by daemon['+d.pid+'] in '+pathStr(kd));
-    }
-  }
-
-  // 敵
-  const table=ENEMY_TABLE[n];
-  for(let i=0;i<2+n;i++){
-    const cand=rooms.filter(r=>H.procs.filter(x=>x.dir===r).length<2);
-    spawn(pick(table),pick(cand.length?cand:rooms));
-  }
-
-  // アイテム
-  const cnt=3+ri(0,2);
-  for(let i=0;i<cnt;i++) placeItem(pick(rooms),pick(ITEM_TABLE));
-  const tipDir=pick(rooms);
-  mkfile(tipDir,uniq(tipDir,pick(['memo','todo','notes']),'.txt'),'text',{lines:['前任者の走り書き:','  '+pick(TIPS)]});
-
-  // apt ミラー（ショップ）。敵もアイテムも置かない
-  {
-    const par=pick(rooms.filter(d=>depthOf(d)<3&&!child(d,'mirror')));
-    H.shop=mkdir(par,'mirror',{shop:makeShop()});
-    hints.push('apt['+ri(300,999)+']: package mirror is serving at '+pathStr(H.shop));
-  }
-
-  // 最深部
-  if(!H.next){
-    const rt=mkdir(root,'root');
-    mkfile(rt,'flag.txt','flag',{size:42});
-    spawn('rootkit',rt,{hidden:true});
-    makeScript(pick(rooms),'potion',true);
-    mkfile(root,'NOTE.txt','text',{lines:[
-      '前任者のメモ:',
-      '  rootkit は ps から自分を隠す。',
-      '  だが /proc は嘘をつかない。ls /proc で PID を洗い出せ。',
-      '  cat /proc/<PID>/status で正体と居場所がわかる。',
-      '  /root に乗り込み、手札の kill に PID を付けて打て。',
-      '  flag.txt は rootkit が生きている限り読めない。']});
-    hints.push('audit['+ri(300,999)+']: WARNING: hidden process detected. ps is compromised, check /proc');
-  }
-
-  const strong=H.procs.filter(x=>!x.def.boss).sort((a,b)=>b.maxhp-a.maxhp)[0];
-  if(strong) hints.push('kernel: WARNING: '+tag(strong)+' is consuming CPU in '+pathStr(strong.dir));
-
-  // syslog
-  const noise=[
-    ()=>'sshd['+ri(300,999)+']: Accepted password for '+USER+' from 10.0.'+ri(0,9)+'.'+ri(2,250)+' port '+ri(30000,60000),
-    ()=>'CRON['+ri(300,999)+']: (root) CMD (run-parts /etc/cron.hourly)',
-    ()=>'systemd[1]: Started Session '+ri(2,90)+' of user '+USER+'.',
-    ()=>'kernel: ['+ri(1000,99999)+'.'+ri(100,999)+'] eth0: link up, 1000Mbps',
-    ()=>'systemd[1]: logrotate.service: Succeeded.',
-    ()=>'ntpd['+ri(300,999)+']: adjusting local clock by 0.'+ri(100,999)+'s',
-    ()=>'postfix/qmgr['+ri(300,999)+']: queue is empty',
-    ()=>'dhclient['+ri(300,999)+']: bound to 10.0.'+ri(0,9)+'.'+ri(2,250)+' -- renewal in '+ri(1000,9000)+' seconds'
-  ];
-  const body=[]; for(let i=0;i<16+ri(0,6);i++) body.push(pick(noise)());
-  hints.forEach(h=>body.splice(ri(0,body.length),0,h));
-  let mm=ri(0,20), hh=ri(0,5);
-  const lines=body.map(b=>{ mm+=ri(1,6); if(mm>59){ mm-=60; hh++; } return 'Dec  2 '+String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0')+':'+String(ri(0,59)).padStart(2,'0')+' '+H.name+' '+b; });
-  mkfile(logD,'syslog','text',{lines,size:lines.length*72});
-
-  if(n===1){
-    mkfile(root,'README','text',{lines:[
-      '============================================================',
-      ' ~/bin/deckd  // 引いたコマンドが、お前の武器だ。',
-      '============================================================',
-      '[MISSION]',
-      '暴走したサーバー群へ侵入し、最深部 '+HOSTS[FLOORS-1]+' の /root/flag.txt を読め。',
-      '倒れればセッション切断。最初からやり直しだ。',
-      '',
-      '[EXPLORE] 探索（いつでも実行可能）',
-      '  ls / ls -a / ls -l    周囲を確認する（隠しファイルは -a）',
-      '  cd <dir>              移動する。敵がいれば即座に戦闘へ移行',
-      '  cat <file>            中身を読む（スクリプトは実行前に確認推奨）',
-      '  ps                    敵プロセスと、次の行動（意図）を監視する',
-      '  ./<script>.sh         スクリプトを実行（戦闘中でも CPU 消費なし）',
-      '  mv <file> ~           ホームへ退避（次のホストへ持ち越し可能）',
-      '  ssh <host>            鍵 <host>.pem を入手済みなら次のホストへ',
-      '  grep key /var/log/syslog    鍵のありかはログを漁れ',
-      '',
-      '[COMBAT] 戦闘（~/bin = デッキ）',
-      '  毎ターン 5 枚ドロー / CPU 上限 3。手札のコマンドのみ実行可能。',
-      '  kill <PID>            手札のコマンドを撃つ（敵 1 体なら PID 省略可）',
-      '  nice | kill <PID>     パイプ（1ターン1回）：右側のコストを -1',
-      '  end                   ターン終了（敵が行動し、次の 5 枚を引く）',
-      '  hand / deck           現在の手札と状況 / デッキ全体を確認',
-      '  cd <dir>              強制離脱（CPU 1。攻撃態勢の敵から被弾・戦利品なし）',
-      '',
-      '[UPGRADE] 強化・ビルド',
-      '  ・撃破報酬: apt install で新コマンドを 1 つ獲得',
-      '  ・オプション: 拡張子 .1（man ページ）を cat すると習得（例: kill -9）',
-      '  ・ホスト到着ボーナス（各ホスト 1 回・どれか 1 つ無料）: sleep / apt upgrade / apt remove',
-      '',
-      '[MIRROR] 闇市場（ショップ）',
-      '  ・各ホストに mirror ディレクトリが存在（grep mirror /var/log/syslog）',
-      '  ・敵の撃破や wallet.dat の cat でクレジット (cr) を獲得',
-      '  ・mirror 内では cr を消費して apt install / upgrade / remove が可能',
-      '  ・apt list で在庫と価格を確認',
-      '',
-      '------------------------------------------------------------',
-      '> まずは `grep key /var/log/syslog` か `ls -a` で足掛かりを探せ。']});
+  const D={}, byPath={'/':root};   // 計画の dir の id → 実体（計画の dirs は親が先に並ぶ）
+  plan.dirs.forEach(d=>{
+    if(d.path==='/'){ D[d.id]=root; return; }
+    const i=d.path.lastIndexOf('/'), par=byPath[d.path.slice(0,i)||'/'];
+    const node=mkdir(par,d.path.slice(i+1));
+    D[d.id]=byPath[d.path]=node;
+  });
+  H.rooms=plan.dirs.filter(GEN.isRoom).map(d=>D[d.id]);
+  // apt ミラー（ショップ）。部屋に数えず、敵もアイテムも置かない
+  H.shop=D[plan.mirror.dir];
+  H.shop.shop={cards:plan.mirror.cards.map(c=>({cmd:c.cmd,price:c.price,sold:false})), items:plan.mirror.items.map(c=>({effect:c.effect,price:c.price,sold:false}))};
+  const nodes=new Map();
+  plan.files.forEach(f=>{
+    const o=Object.assign({},f); delete o.dir; delete o.name; delete o.kind;
+    if(o.contains) o.contains=o.contains.map(c=>Object.assign({},c));
+    const node=mkfile(D[f.dir],f.name,f.kind,o); nodes.set(f,node);
+    if(f.kind==='cron') H.cron={file:node,dir:D[f.dir],target:D[f.target],species:f.species,every:f.every,on:true};
+  });
+  let keeper=null;
+  plan.procs.forEach(x=>{
+    const pr=spawn(x.species,D[x.dir],{pid:x.pid,hp:x.hp,maxhp:x.hp,bonus:x.bonus,affix:(x.affix||[]).slice(),drop:x.drop?Object.assign({},x.drop):null,guard:x.guard||null});
+    if(x.guard==='keeper') keeper=pr;
+  });
+  const m=plan.mission;
+  if(m){
+    const kf=plan.files.find(f=>f.dir===m.dir&&(f.kind==='key'&&f.host===H.next||f.kind==='archive'&&f.contains.some(c=>c.t==='key')));
+    H.key={clue:m.clue,hide:m.hide,guard:m.guard,dir:D[m.dir],log:m.clue==='otherlog'?GEN.ROLES[H.role].log:'syslog',proc:keeper,node:kf?nodes.get(kf):null};
   }
   G.cwd=root; G.prev=null; root.visited=true;
 }
 
 function motd(){
   const H=G.host, a=[];
-  a.push([['Last login: Wed Dec  2 0'+ri(0,9)+':'+ri(10,59)+' from 10.0.'+ri(0,9)+'.'+ri(2,250),'dim']]);
+  a.push([['Last login: '+H.motd.lastLogin+' from '+H.motd.from,'dim']]);
   a.push([[H.name+'  '+G.floor+'F / '+FLOORS+'F','sub']]);
   if(H.next) a.push([['次のホストは '+H.next+'。鍵 '+H.next+'.pem を見つけて ssh '+H.next,'']]);
   else a.push([['ここが最深部。/root/flag.txt を cat すればクリア。まずは cat /NOTE.txt','warn']]);
@@ -625,8 +1070,16 @@ function motd(){
 
 /* ---------- 戦闘（デッキ） ---------- */
 function intent(pr){ return pr.def.moves[pr.mi%pr.def.moves.length]; }
-function atkValue(pr,mv){ return Math.max(0,mv.n+pr.bonus+pr.buff-(pr.weakT>0?pr.weakN:0)); }
+// s（セッションリーダー）のオーラ: 同室のほかの敵の攻撃 +2（何体いても +2 まで）
+function auraOf(pr){ return G.host.procs.some(x=>x!==pr&&x.dir===pr.dir&&hasAffix(x,'s'))?2:0; }
+function atkValue(pr,mv){
+  pr.aura=auraOf(pr);
+  const v=Math.max(0,mv.n+pr.bonus+pr.buff+pr.aura-(pr.weakT>0?pr.weakN:0));
+  return pr.half?Math.ceil(v/2):v;   // half: l から分かれたスレッド
+}
+function attacking(pr){ return !(pr.stun>0)&&intent(pr).t==='a'; }
 function intentText(pr){
+  if(pr.stun>0) return '停止（次の行動を飛ばす）';
   const mv=intent(pr);
   switch(mv.t){
     case 'a': return '攻撃 '+atkValue(pr,mv)+(mv.x?'×'+mv.x:'');
@@ -643,7 +1096,7 @@ function hurt(d,cause){   // ブロックで受けてから HP を減らす。�
   if(C&&C.block>0){ const b=Math.min(C.block,rest); C.block-=b; rest-=b; }
   if(rest<=0) return 0;
   G.hp-=rest; E.hit=true;
-  if(G.hp<=0){ G.hp=0; die(cause); }
+  if(G.hp<=0){ if(OPT.immortal) G.hp=1; else { G.hp=0; die(cause); } }
   return rest;
 }
 function die(cause){
@@ -652,30 +1105,43 @@ function die(cause){
   ev('');
   ev('Connection to '+G.host.name+' closed by remote host.','bad');
   ev('あなたは '+cause+' に倒れた。 到達 '+G.floor+'F / '+G.turns+' ターン / 撃破 '+G.kills+' / デッキ '+G.deck.length+' 枚','bad');
-  ev('reboot で新しいランを始める。 同じダンジョンに再挑戦するなら reboot '+G.seed,'dim');
+  ev('reboot で新しいランを始める。 同じダンジョンに再挑戦するなら reboot '+G.seed+'   # seed '+G.seed+' (g'+GEN_VERSION+')','dim');
 }
-function killProc(pr){
+function killProc(pr,soft){
   const i=G.host.procs.indexOf(pr); if(i>=0) G.host.procs.splice(i,1);
-  G.kills++; if(G.C) G.C.killed++;
-  if(pr.def.boss){ ev('rootkit['+pr.pid+'] は断末魔のログを吐いて消えた。flag.txt のロックが外れた。','good'); return; }
-  const cr=pr.def.cr?ri(pr.def.cr[0],pr.def.cr[1]):0; G.cr+=cr;
+  G.kills++;
+  // born: プレイ中に湧いた敵（l のスレッド、cron）。cr もドロップも戦利品もない
+  if(G.C&&!pr.born) G.C.killed++;
+  if(pr.def.boss){ ev(tag(pr)+' は断末魔のログを吐いて消えた。flag.txt のロックが外れた。','good'); return; }
+  const cr=!pr.born&&pr.def.cr?ri(pr.def.cr[0],pr.def.cr[1]):0; G.cr+=cr;
   ev(tag(pr)+' を終了させた。'+(cr?'（+'+cr+' cr）':''),'good');
+  if(hasAffix(pr,'s')){
+    const rest=G.host.procs.filter(x=>x.dir===pr.dir&&!x.def.boss);
+    rest.forEach(x=>{ x.stun=Math.max(x.stun||0,1); });
+    if(rest.length) ev('セッションリーダーを失い、残りのプロセスは次の 1 回、動きを止める。','good');
+  }
+  if(hasAffix(pr,'l')&&soft){   // -9 の付かない kill 系でとどめを刺すと 2 つのスレッドに分かれる
+    const hp=Math.ceil(pr.maxhp/3), a=[0,1].map(()=>spawn(pr.name,pr.dir,{hp,maxhp:hp,aware:true,mi:pr.mi,half:true,born:true}));
+    ev(tag(pr)+' は 2 つのスレッドに分かれた → '+a.map(tag).join(', ')+'（-9 の付いた kill 系か xargs でとどめを刺せば分かれない）','bad');
+  }
+  if(pr.born) return;
   if(pr.drop){ const f=spawnSpec(pr.dir,pr.drop); ev('何かを落とした: '+f.name,'warn'); }
-  else if(chance(0.25)){ const f=makeScript(pr.dir,'potion',true); ev('何かを落とした: '+f.name,'warn'); }
+  else if(chance(0.25)){ const f=makeScript(pr.dir,'potion'); ev('何かを落とした: '+f.name,'warn'); }
 }
 function hit(pr,d,soft){   // soft: -9 の付かない kill 系
-  if(pr.hidden){ pr.hidden=false; ev('rootkit の隠蔽が剥がれた。もう ps にも映る。','warn'); }
-  if(pr.def.resist&&soft){ d=Math.floor(d/2); ev('zombie は -9 の付かないシグナルを半分無視した。','dim'); }
+  if(pr.hidden){ pr.hidden=false; ev(pr.name+' の隠蔽が剥がれた。もう ps にも映る。','warn'); }
+  if(pr.def.resist&&soft){ d=Math.floor(d/2); ev(pr.def.note(pr),'dim'); }
   if(pr.vulnT>0) d=Math.floor(d*1.5);
   let blocked=0;
   if(pr.block>0){ blocked=Math.min(pr.block,d); pr.block-=blocked; d-=blocked; }
   pr.hp-=d; mark();
   ev(tag(pr)+' に '+d+' ダメージ'+(blocked?'（ガードで '+blocked+' 軽減）':'')+'。（残り '+Math.max(0,pr.hp)+'/'+pr.maxhp+'）');
-  if(pr.hp<=0) killProc(pr);
+  if(pr.hp<=0) killProc(pr,soft);
 }
 function stepToward(from,to){ let n=to; while(n&&n.parent!==from) n=n.parent; return n||from.parent||from; }
 
-// 戦闘の外も内も進む時間。追ってくる敵の移動と oom_killer
+// 戦闘の外も内も進む時間。追ってくる敵の移動、cron の湧き、oom_killer
+function cronOn(){ const c=G.host.cron; return !!c&&c.file.parent===c.dir&&c.dir.children.includes(c.file); }
 function worldTick(){
   const H=G.host; H.turns++; G.turns++;
   for(const pr of H.procs.slice()){
@@ -685,6 +1151,9 @@ function worldTick(){
       if(pr.dir===G.cwd){ pr.aware=true; ev(tag(pr)+' が '+disp(G.cwd)+' に入ってきた。','bad'); }
     }
   }
+  // cron: ファイルが /etc/cron.d にある限り、鍵の部屋に every ターンごとに 1 体（プレイヤーがそこにいず、2 体未満のとき）。湧いたことは表示しない
+  const cr=H.cron;
+  if(cr&&H.turns%cr.every===0&&cronOn()&&G.cwd!==cr.target&&H.procs.filter(x=>x.dir===cr.target).length<2) spawn(cr.species,cr.target,{born:true});
   if(!H.oom&&H.turns===H.oomAt-12) ev('[kernel] メモリ逼迫。長居すると oom_killer が起動する。','warn');
   if(!H.oom&&H.turns>=H.oomAt){
     H.oom=true;
@@ -700,6 +1169,15 @@ function startCombat(){
   here().forEach(p=>{ p.aware=true; });
   ev('');
   ev('== 戦闘開始 ==  打てるのは手札のコマンドだけ。打ち終わったら end。','warn');
+  // <（高優先度）: 戦闘が始まるたび、1 ターン目の前に予告どおり 1 回動く。firewall の仕込みで受け、残った仕込みは 1 ターン目のブロックになる
+  const eager=here().filter(p=>hasAffix(p,'<'));
+  if(eager.length){
+    C.block=C.pre; C.pre=0;
+    ev('高優先度（<）のプロセスが、こちらより先に動いた。','bad');
+    for(const pr of eager){ if(G.over) return; if(G.host.procs.includes(pr)) enemyAct(pr); }
+    if(G.over) return;
+    C.pre=C.block; C.block=0;
+  }
   newTurn();
 }
 function drawCards(n){
@@ -728,8 +1206,8 @@ function combatLines(noFoes){   // noFoes: 敵の一覧を省く（画面上部�
   a.push([['── ターン '+C.turn+' ──  ','head'],['CPU '+pips(C.cpu)+' '+C.cpu,'warn'],['   ブロック '+C.block,C.block?'good':'dim'],['   山札 '+C.draw.length+' / 捨て札 '+C.disc.length,'dim']]);
   if(!noFoes) here().forEach(pr=>{
     if(pr.hidden){ a.push([['  ???             ','bad'],['姿が見えない。PID がわからないと狙えない','dim']]); return; }
-    const st=[]; if(pr.block) st.push('ガード '+pr.block); if(pr.vulnT>0) st.push('脆弱 '+pr.vulnT); if(pr.weakT>0) st.push('弱体 '+pr.weakT);
-    a.push([['  '+tag(pr).padEnd(16),'bad'],['HP '+(pr.hp+'/'+pr.maxhp).padEnd(7),''],[' → '+intentText(pr),intent(pr).t==='a'?'warn':'dim'],[st.length?'   ['+st.join(' / ')+']':'','dim']]);
+    const st=[]; if(pr.affix.length) st.push(pr.affix.map(k=>AFFIX[k].name).join(' ')); if(pr.block) st.push('ガード '+pr.block); if(pr.vulnT>0) st.push('脆弱 '+pr.vulnT); if(pr.weakT>0) st.push('弱体 '+pr.weakT);
+    a.push([['  '+(tag(pr)+affixMark(pr)).padEnd(18),'bad'],['HP '+(pr.hp+'/'+pr.maxhp).padEnd(7),''],[' → '+intentText(pr),attacking(pr)?'warn':'dim'],[st.length?'   ['+st.join(' / ')+']':'','dim']]);
   });
   if(!C.hand.length) a.push([['  （手札なし。end でターンを終える）','dim']]);
   C.hand.forEach(c=>a.push(cardLine(c)));
@@ -835,7 +1313,7 @@ function runCard(cmd,up,target,m,args){
     case 'nice':   { const b=(up?8:5)*m; C.block+=b; ev('ブロック +'+b+'（計 '+C.block+'）','good'); break; }
     case 'ulimit': { const b=(up?16:12)*m; C.block+=b; ev('ブロック +'+b+'（計 '+C.block+'）','good'); break; }
     case 'renice': { const t=live(target); if(!t) return gone(); const n=up?3:2; t.weakN=Math.max(t.weakN,n); t.weakT=Math.max(t.weakT,n*m); ev(tag(t)+' の優先度を下げた。'+t.weakT+' ターンのあいだ攻撃 -'+t.weakN+'。','good'); break; }
-    case 'strace': { const t=live(target); if(!t) return gone(); if(t.hidden){ t.hidden=false; ev('rootkit の隠蔽が剥がれた。もう ps にも映る。','warn'); } t.vulnT=Math.max(t.vulnT,(up?3:2)*m); ev(tag(t)+' の動きを丸裸にした。'+t.vulnT+' ターンのあいだ被ダメージ 1.5 倍。','good'); break; }
+    case 'strace': { const t=live(target); if(!t) return gone(); if(t.hidden){ t.hidden=false; ev(t.name+' の隠蔽が剥がれた。もう ps にも映る。','warn'); } t.vulnT=Math.max(t.vulnT,(up?3:2)*m); ev(tag(t)+' の動きを丸裸にした。'+t.vulnT+' ターンのあいだ被ダメージ 1.5 倍。','good'); break; }
     case 'top':   { const n=drawCards((up?3:2)*m); ev('カードを '+n+' 枚引いた。','good'); break; }
     case 'watch': { C.watch+=(up?5:3)*m; ev('watch を常駐させた。毎ターン開始時にランダムな敵へ '+C.watch+' ダメージ。','good'); break; }
     case '!!': {
@@ -845,38 +1323,48 @@ function runCard(cmd,up,target,m,args){
     }
   }
 }
-function enemyPhase(){
+function enemyAct(pr){   // 敵 1 体が予告どおりに 1 回動く
   const C=G.C;
+  pr.block=0;
+  const who=nameOf(pr);
+  if(pr.stun>0){   // 停止中: 次の 1 回の行動を飛ばし、mi を進めない
+    pr.stun--; ev(who+' は動きを止めている。','dim');
+    if(pr.weakT>0) pr.weakT--;
+    if(pr.vulnT>0) pr.vulnT--;
+    return;
+  }
+  const mv=intent(pr);
+  switch(mv.t){
+    case 'a':
+      for(let i=0;i<(mv.x||1)&&!G.over;i++){
+        const d=atkValue(pr,mv), took=hurt(d,pr.name), blk=d-took;
+        ev(who+' の攻撃 '+d+'。'+(took===0?'すべてブロックした。':blk>0?blk+' 防いで '+took+' ダメージ。':took+' ダメージ。'),took?'bad':'good');
+      }
+      break;
+    case 'g': pr.block=mv.n; ev(who+' はガードを固めた（'+mv.n+'）。','warn'); break;
+    case 'b': pr.buff+=mv.n; ev(who+' は自分を強化した。攻撃 +'+mv.n+'。','warn'); break;
+    case 'fork':
+      if(here().filter(x=>x.name===pr.name).length<3){ const c=spawn(pr.name,pr.dir,{aware:true,mi:1}); ev(tag(pr)+' が fork した → '+tag(c),'bad'); }
+      else ev(tag(pr)+' は fork に失敗した（プロセス数の上限）。','dim');
+      break;
+    case 'summon':
+      if(here().filter(x=>x.name==='bug').length<2){ const c=spawn('bug',pr.dir,{aware:true}); ev(who+' が bug['+c.pid+'] を生み出した。','bad'); }
+      else ev(who+' は bug を生み出せなかった。','dim');
+      break;
+    case 'curse':
+      for(let i=0;i<mv.n;i++) C.disc.push({id:++G.cardId,cmd:'core',up:false});
+      ev(who+' が core ダンプを '+mv.n+' 枚、捨て札に送り込んできた。','bad'); break;
+    default: ev(who+' は様子を見ている。','dim');
+  }
+  pr.mi++;
+  if(pr.weakT>0) pr.weakT--;
+  if(pr.vulnT>0) pr.vulnT--;
+}
+function enemyPhase(){
   for(const pr of here().slice()){
     if(G.over) return;
     if(pr.hp<=0||!G.host.procs.includes(pr)) continue;
-    pr.block=0;
-    const mv=intent(pr), who=nameOf(pr);
-    switch(mv.t){
-      case 'a':
-        for(let i=0;i<(mv.x||1)&&!G.over;i++){
-          const d=atkValue(pr,mv), took=hurt(d,pr.name), blk=d-took;
-          ev(who+' の攻撃 '+d+'。'+(took===0?'すべてブロックした。':blk>0?blk+' 防いで '+took+' ダメージ。':took+' ダメージ。'),took?'bad':'good');
-        }
-        break;
-      case 'g': pr.block=mv.n; ev(who+' はガードを固めた（'+mv.n+'）。','warn'); break;
-      case 'b': pr.buff+=mv.n; ev(who+' は自分を強化した。攻撃 +'+mv.n+'。','warn'); break;
-      case 'fork':
-        if(here().filter(x=>x.name==='forkbomb').length<3){ const c=spawn('forkbomb',pr.dir,{aware:true,mi:1}); ev(tag(pr)+' が fork した → '+tag(c),'bad'); }
-        else ev(tag(pr)+' は fork に失敗した（プロセス数の上限）。','dim');
-        break;
-      case 'summon':
-        if(here().filter(x=>x.name==='bug').length<2){ const c=spawn('bug',pr.dir,{aware:true}); ev(who+' が bug['+c.pid+'] を生み出した。','bad'); }
-        else ev(who+' は bug を生み出せなかった。','dim');
-        break;
-      case 'curse':
-        for(let i=0;i<mv.n;i++) C.disc.push({id:++G.cardId,cmd:'core',up:false});
-        ev(who+' が core ダンプを '+mv.n+' 枚、捨て札に送り込んできた。','bad'); break;
-      default: ev(who+' は様子を見ている。','dim');
-    }
-    pr.mi++;
-    if(pr.weakT>0) pr.weakT--;
-    if(pr.vulnT>0) pr.vulnT--;
+    enemyAct(pr);
   }
 }
 function endTurn(){
@@ -920,21 +1408,36 @@ function hintSegs(level){
   nextHint()[level>=2?1:0].split('`').forEach((t,i)=>{ if(t) a.push([t,i%2?'c-exec':'']); });
   return a;
 }
-function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]
+function cardDmg(c){   // 手札のカードが 1 体に与える素のダメージ（ヒント用）
+  const S=G.str;
+  switch(c.cmd){ case 'kill': return (c.up?10:6)+S; case 'pkill': return (c.up?5:3)+S; case 'killall': return (c.up?8:5)+S; case 'xargs': return (G.C.hand.length-1)*(c.up?3:2)+S; default: return 0; }
+}
+function isHard(c){ return c.cmd==='xargs'||(c.up&&['kill','pkill','killall'].includes(c.cmd)); }
+function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]。プレイの状態と計画の鍵パズル（H.key）を読むだけで、乱数を使わない
   const H=G.host, K=H.key;
   if(G.C){
     const C=G.C, vs=visible();
     const nudge='戦闘中に打てるのは手札のコマンドだけ。[ ] の中の数字が CPU コスト。打ち終わったら end。hand で状況を見直せる。';
     if(!vs.length) return ['相手は ps に映らない。それでも /proc には痕跡が残る。','`ls /proc` で PID を洗い出し、`cat /proc/<PID>/status` で rootkit を見つけて、手札の kill に PID を付けて打つ。'];
-    const incoming=here().reduce((s,p)=>{ const mv=intent(p); return s+(mv.t==='a'?atkValue(p,mv)*(mv.x||1):0); },0);
+    const incoming=here().reduce((s,p)=>{ const mv=intent(p); return s+(attacking(p)?atkValue(p,mv)*(mv.x||1):0); },0);
     const playable=C.hand.filter(c=>c.cmd!=='core'&&!CARDS[c.cmd].prefix&&c.cmd!=='!!'&&costOf(c)<=C.cpu);
     const pot=G.home.children.find(c=>c.kind==='script'&&(c.effect==='potion'||c.effect==='elixir'));
     if(pot&&G.hp<=G.maxhp*0.35) return ['HP が危ない。スクリプトは戦闘中でも CPU を使わない。','`sh ~/'+pot.name+'` で回復する。'];
     const blk=playable.find(c=>c.cmd==='nice'||c.cmd==='ulimit');
     if(incoming>C.block&&blk) return [nudge,'このターン、敵の攻撃が合計 '+incoming+' 来る。`'+cardLabel(blk)+'` でブロックを積む。'];
     const atk=playable.find(c=>CARDS[c.cmd].type==='atk');
-    if(atk){ const t=vs.slice().sort((a,b)=>a.hp-b.hp)[0]; return [nudge,'`'+cardLabel(atk)+(CARDS[atk.cmd].target?' '+t.pid:'')+'` で攻撃する。']; }
-    if(playable.length){ const c=playable[0]; return [nudge,'`'+cardLabel(c)+(CARDS[c.cmd].target?' '+vs[0].pid:'')+'` を使う。']; }
+    const use=(c,t)=>'`'+cardLabel(c)+(CARDS[c.cmd].target?' '+t.pid:'')+'`';
+    const ld=vs.find(x=>hasAffix(x,'s'));
+    if(ld&&vs.length>1&&atk){ const c=playable.find(x=>CARDS[x.cmd].type==='atk'&&CARDS[x.cmd].target)||atk; return ['STAT に s の付いた相手（セッションリーダー）が、ほかの敵の攻撃を底上げしている。','セッションリーダーを先に倒すと、残りは 1 回動きを止める。'+use(c,ld)+' で '+tag(ld)+' を狙う。']; }
+    const t=ld||vs.slice().sort((a,b)=>a.hp-b.hp)[0];
+    if(hasAffix(t,'l')){
+      const fin=playable.filter(c=>isHard(c)&&Math.floor(cardDmg(c)*(t.vulnT>0?1.5:1))-t.block>=t.hp).sort((a,b)=>costOf(a)-costOf(b))[0];
+      if(fin) return ['STAT に l の付いた相手（マルチスレッド）は、とどめの刺し方で結果が変わる。',use(fin,t)+' でとどめを刺せば、'+tag(t)+' は分裂しない（-9 の付かない kill 系だと 2 つに分かれる）。'];
+    }
+    const ka=playable.find(c=>c.cmd==='killall'), dup=vs.find(x=>vs.some(y=>y!==x&&y.name===x.name));
+    if(ka&&dup) return ['同じ名前のプロセスが並んでいる。1 体ずつより、まとめて叩く手がある。','`'+cardLabel(ka)+' '+dup.name+'` で、同じ名前の敵をまとめて叩く。'];
+    if(atk) return [nudge,use(atk,t)+' で攻撃する。'];
+    if(playable.length){ const c=playable[0]; return [nudge,use(c,vs[0])+' を使う。']; }
     return [nudge,'もう打てるコマンドがない。`end` でターンを終える。'];
   }
   if(G.maint&&G.cwd===H.root&&H.turns<=3) return ['新しいホストに着くたびに 1 回だけ、手入れができる。','`sleep` で HP を回復するか、`apt upgrade kill` のようにオプションを 1 つ習得する。'];
@@ -949,13 +1452,26 @@ function nextHint(){   // [ぼかしたヒント, 具体的な次の一手]
       '`ssh '+H.next+'` で次のホストへ進む。鍵 '+mine.name+' は'+(mine.parent===G.home?'ホームにある。':hid?'隠しファイルとしてここにある（`ls -a` で見える）。':'ここにある。')];
   }
   if(G.floor===1&&!G.tut.ls) return ['まずは周りを見るところから。','`ls` と打って Enter。今いる場所にあるものが見える。'];
-  if(!G.tut.know) return ['次のホストへ進むには鍵 '+H.next+'.pem が要る。ありかは、このホストのログ（/var/log の下）に書かれている。','`grep key /var/log/syslog` で、鍵について書かれた行だけを抜き出す。'];
-  if(K&&K.mode==='archive'&&K.node.parent.children.includes(K.node)){
-    if(G.cwd===K.dir) return ['鍵はここにあるアーカイブの中。tar で展開できる。','`tar -xf '+K.node.name+'` で展開する。'];
-    return ['ログの行に書かれたパスが目的地。鍵はアーカイブに入っている。','`cd '+pathStr(K.dir)+'` で移動する。鍵は '+K.node.name+' の中。'];
+  if(!G.tut.know){
+    if(K&&K.clue==='otherlog'&&G.tut.route) return ['syslog は鍵の記録を別のログに回している。ログは /var/log の下に 1 つとは限らない。','`grep key /var/log/'+K.log+'` で、回された先のログから鍵の行を抜き出す（`grep -r key /var/log` ならまとめて探せる）。'];
+    return ['次のホストへ進むには鍵 '+H.next+'.pem が要る。ありかは、このホストのログ（/var/log の下）に書かれている。','`grep key /var/log/syslog` で、鍵について書かれた行だけを抜き出す。'];
   }
-  if(K&&K.mode==='keeper'&&H.procs.includes(K.proc))
-    return ['鍵はあるプロセスが握っている。ログに PID と居場所が書かれている。','`cd '+pathStr(K.proc.dir)+'` で乗り込み、'+tag(K.proc)+' を倒す。手強いので、先にほかの敵でデッキを育てておく手もある。'];
+  if(K){
+    const kp=pathStr(K.dir), held=!!K.node&&K.node.parent===K.dir&&K.dir.children.includes(K.node), foes=H.procs.filter(x=>x.dir===K.dir);
+    if(K.guard==='ambush'&&held&&foes.length&&G.cwd!==K.dir)
+      return ['鍵の場所には待ち伏せがいる。乗り込む前に、相手と自分の状態を確かめる。','`ps aux` で '+kp+' にいる敵を確かめる。手入れ（sleep）や firewall.sh の仕込みを済ませてから `cd '+kp+'` で乗り込む。'];
+    const cr=H.cron;
+    if(cr&&cr.on&&held&&foes.some(x=>x.born&&x.name===cr.species)){
+      const cf=pathStr(cr.file);
+      return ['鍵の場所に、倒しても何も落とさない敵が湧き続けている。/etc/cron.d に原因がある。','`cat '+cf+'` で中身を確かめ、`rm '+cf+'` で止めてから '+kp+' へ向かう。'];
+    }
+    if(K.hide==='archive'&&K.node&&K.node.parent&&K.node.parent.children.includes(K.node)&&K.node.kind==='archive'){
+      if(G.cwd===K.node.parent) return ['鍵はここにあるアーカイブの中。tar で展開できる。','`tar -xf '+K.node.name+'` で展開する。'];
+      return ['ログの行に書かれたパスが目的地。鍵はアーカイブに入っている。','`cd '+pathStr(K.node.parent)+'` で移動する。鍵は '+K.node.name+' の中。'];
+    }
+    if(K.guard==='keeper'&&K.proc&&H.procs.includes(K.proc))
+      return ['鍵はあるプロセスが握っている。ログに PID と居場所が書かれている。','`cd '+pathStr(K.proc.dir)+'` で乗り込み、'+tag(K.proc)+' を倒す。手強いので、先にほかの敵でデッキを育てておく手もある。'];
+  }
   let k=null; (function rec(n){ if(n.kind==='key'&&n.host===H.next) k=n; if(n.children&&!n.locked) n.children.forEach(rec); })(H.root);
   if(k) return ['ログの行末にあるパスが鍵の場所。そこへ移動する。'+(k.name[0]==='.'?'普通の ls では見えないかもしれない。':''),'`cd '+pathStr(k.parent)+'` で移動する（途中まで打って Tab を押すと補完できる）。'];
   return ['鍵が見当たらない。ファイルを名前で探すコマンドがある。','`find / -name "*.pem"` で探す。消してしまったなら `reboot -f` でやり直す。'];
@@ -993,7 +1509,7 @@ function procFile(parts,cmd,label){   // /proc/PID/{status,cmdline,cwd}
   }
   if(parts[2]==='cmdline') return [pr.name];
   if(parts[2]==='cwd') return [pathStr(pr.dir)];
-  return ['Name:\t'+pr.name,'State:\tR (running)','HP:\t'+pr.hp+'/'+pr.maxhp,'Next:\t'+intentText(pr),'Cwd:\t'+pathStr(pr.dir),'# '+pr.def.info];
+  return ['Name:\t'+pr.name,'State:\tR (running)','Flags:\t'+(pr.affix.length?pr.affix.map(k=>k+' ('+AFFIX[k].name+')').join(' '):'-'),'HP:\t'+pr.hp+'/'+pr.maxhp,'Next:\t'+intentText(pr),'Cwd:\t'+pathStr(pr.dir),'# '+pr.def.info].concat(pr.affix.map(k=>'# '+k+': '+AFFIX[k].info));
 }
 // ファイル引数 → 行配列（失敗時 null）。fail() と cost を処理する
 function readArg(arg,cmd){
@@ -1329,8 +1845,8 @@ const CMDS={
     pseg([['  PID STAT      HP  COMMAND       '+(all?'CWD':'NEXT'),'dim']]);
     pseg([[String(G.pid).padStart(5)+' R    '+(G.hp+'/'+G.maxhp).padStart(7)+'  bash (あなた)'+(all?' '+pathStr(G.cwd):''),'good']]);
     list.slice().sort((a,b)=>a.pid-b.pid).forEach(x=>{
-      const st=x.name==='zombie'?'Z':x.dir===G.cwd?'R':'S';
-      pseg([[String(x.pid).padStart(5)+' '+st+'    '+(x.hp+'/'+x.maxhp).padStart(7)+'  '+x.name.padEnd(13),x.dir===G.cwd?'bad':''],[' '+(all?pathStr(x.dir):intentText(x)),all?'dim':'warn']]);
+      const st=(x.def.stat||(x.dir===G.cwd?'R':'S'))+x.affix.join('');   // 1 文字目は特性か居場所、2 文字目は修飾
+      pseg([[String(x.pid).padStart(5)+' '+st.padEnd(5)+(x.hp+'/'+x.maxhp).padStart(7)+'  '+x.name.padEnd(13),x.dir===G.cwd?'bad':''],[' '+(all?pathStr(x.dir):intentText(x)),all?'dim':'warn']]);
     });
     if(!all&&!list.length) p(here().length?'（見えているプロセスはいない。だが、何かがいる）':'（ここに敵対プロセスはいない）','dim');
   },
@@ -1489,7 +2005,7 @@ const CMDS={
         if(G.cr<buy.price){ err('E: クレジットが足りない（'+buy.price+' cr 必要 / 所持 '+G.cr+' cr）'); return fail(); }
         G.cr-=buy.price; buy.sold=true; mark();
         if(cd){ addCard(name,false); ev(name+' を購入して ~/bin にインストールした。（-'+buy.price+' cr / 残り '+G.cr+' cr / デッキ '+G.deck.length+' 枚）','good'); }
-        else { const f=makeScript(G.cwd,buy.effect,true); ev(f.name+' を購入した。この場所に置いてある。（-'+buy.price+' cr / 残り '+G.cr+' cr）','good'); }
+        else { const f=makeScript(G.cwd,buy.effect); ev(f.name+' を購入した。この場所に置いてある。（-'+buy.price+' cr / 残り '+G.cr+' cr）','good'); }
         return;
       }
       if(!G.reward){ err('E: インストールできるパッケージがない（敵を倒すと戦利品が出る。買うなら apt ミラーへ）'); return fail(); }
@@ -1623,6 +2139,9 @@ function exec(line){
       });
     }
     if(!G.tut.know&&(E.sawKey||E.out.some(l=>/key for /.test(plain(l))))){ G.tut.know=true; mark(); }
+    if(!G.tut.route&&E.out.some(l=>/key events are routed to/.test(plain(l)))){ G.tut.route=true; mark(); }   // otherlog の誘導行を見た
+    { const cr=G.host.cron;   // cron ファイルを消すか /etc/cron.d の外へ出すと止まり、戻すとまた湧く
+      if(cr&&!G.over){ const on=cronOn(); if(on!==cr.on){ cr.on=on; mark(); ev(on?'[cron] '+pathStr(cr.file)+' が再び有効になった。'+pathStr(cr.target)+' への増援がまた湧く。':'[cron] '+cr.species+' のジョブを止めた。'+pathStr(cr.target)+' への増援はもう湧かない。',on?'bad':'good'); } } }
     if(E.fail) anyFail=true;
     E.mans.forEach(learnMan);
     E.coins.forEach(f=>{ if(f.parent&&f.parent.children.includes(f)){ detach(f); G.cr+=f.amount; mark(); ev('クレジットを回収した。+'+f.amount+' cr（所持 '+G.cr+' cr）','good'); } });
@@ -1630,13 +2149,14 @@ function exec(line){
       G.over=true; G.won=true; G.C=null;
       ev('');
       ev('rootkit は消え、サーバー群は静けさを取り戻した。','good');
-      ev('== CLEAR ==  '+G.turns+' ターン / 撃破 '+G.kills+' / デッキ '+G.deck.length+' 枚 / seed '+G.seed,'good');
+      ev('== CLEAR ==  '+G.turns+' ターン / 撃破 '+G.kills+' / デッキ '+G.deck.length+' 枚 / seed '+G.seed+' (g'+GEN_VERSION+')','good');
       ev('reboot でもう一度潜る。','dim');
     }
     if(!G.over&&!E.newHost&&(!wasCombat||E.fled)) for(let i=0;i<E.cost&&!G.over;i++) worldTick();
     if(!G.over&&!G.C&&here().length) startCombat();
     if(!G.over&&G.C&&E.showHand) E.ev.push(compactLine());
     if(!G.over&&!G.C&&E.shopShow&&G.cwd.shop) shopLines().forEach(l=>E.ev.push(l));
+    if(!G.over) G.host.procs.forEach(x=>{ x.aura=auraOf(x); });
     if(E.clear){ res.clear=true; res.lines=[]; }
     res.lines.push(...E.err,...E.out,...E.ev);
     if(E.hit) res.hit=true;
@@ -1688,8 +2208,8 @@ function complete(line){
 
 /* ---------- 起動 ---------- */
 G.home=mkdir(null,USER); G.home.visited=true;
-G.pid=newPid();
-makeScript(G.home,'potion',true);
+G.pid=HS.ri(100,299);   // プレイヤーの PID は 100〜299（敵は 300〜9899）
+makeScript(G.home,'potion');
 ['kill','kill','kill','kill','kill','nice','nice','nice','nice','strace'].forEach(c=>addCard(c,false));
 genFloor(1);
 
@@ -1710,15 +2230,19 @@ function status(){
   const C=G.C;
   return {user:USER,host:G.host.name,floor:G.floor,floors:FLOORS,hp:G.hp,maxhp:G.maxhp,str:G.str,deck:G.deck.length,
           combat:!!C,cpu:C?C.cpu:0,cpuMax:CPU,block:C?C.block:0,turn:C?C.turn:0,reward:!!G.reward,maint:G.maint,cr:G.cr,shop:!!G.cwd.shop,
-          turns:G.turns,kills:G.kills,cwd:disp(G.cwd),over:G.over,won:G.won,seed:G.seed,next:G.host.next,oomIn:G.host.oom?0:G.host.oomAt-G.host.turns};
+          turns:G.turns,kills:G.kills,cwd:disp(G.cwd),over:G.over,won:G.won,seed:G.seed,genVersion:GEN_VERSION,next:G.host.next,oomIn:G.host.oom?0:G.host.oomAt-G.host.turns};
 }
 function battle(){   // 戦闘ステージ用。戦闘中でなければ null
   const C=G.C; if(!C) return null;
   return {turn:C.turn,cpu:C.cpu,cpuMax:CPU,block:C.block,foes:here().map(pr=>pr.hidden?{hidden:true,key:'hidden'}:
-    {key:String(pr.pid),name:pr.name,pid:pr.pid,hp:pr.hp,maxhp:pr.maxhp,intent:intentText(pr),atk:intent(pr).t==='a',block:pr.block,vuln:pr.vulnT,weak:pr.weakT,boss:!!pr.def.boss})};
+    {key:String(pr.pid),name:pr.name,pid:pr.pid,hp:pr.hp,maxhp:pr.maxhp,intent:intentText(pr),atk:attacking(pr),block:pr.block,vuln:pr.vulnT,weak:pr.weakT,boss:!!pr.def.boss,
+     affix:pr.affix.slice(),affixName:pr.affix.map(k=>AFFIX[k].name),stat:(pr.def.stat||'R')+pr.affix.join(''),stun:pr.stun||0})};
 }
 return {exec,complete,status,intro,idle,battle,_G:G};
 }
+// テスト用: ゲームを作らずに計画を得る（{plan, attempts, fallback, retryViolations}）。生成の関数群は createGame.gen
+createGame.plan=(seed,n)=>GEN.genPlan(seed>>>0,n);
+createGame.gen=GEN;
 </script>
 
 <script>
@@ -1863,11 +2387,11 @@ function foeCard(f,cls){
     d.appendChild(el('div','foe-st',' '));
     return d;
   }
-  d.appendChild(el('div','foe-name',f.name+'['+f.pid+']'));
+  d.appendChild(el('div','foe-name',f.name+'['+f.pid+']'+(f.affix&&f.affix.length?' '+f.affix.join(''):'')));
   if(cls==='dead'){ d.appendChild(el('div','foe-hp','[ terminated ]')); d.appendChild(el('div','foe-intent',' ')); d.appendChild(el('div','foe-st',' ')); return d; }
   d.appendChild(el('div','foe-hp',hpBar(f.hp,f.maxhp)));
   d.appendChild(el('div','foe-intent'+(f.atk?' atk':''),'> '+f.intent));
-  const st=[]; if(f.block) st.push('ガード '+f.block); if(f.vuln) st.push('脆弱 '+f.vuln); if(f.weak) st.push('弱体 '+f.weak);
+  const st=[]; if(f.affixName&&f.affixName.length) st.push(f.affixName.join(' ')); if(f.stun) st.push('停止'); if(f.block) st.push('ガード '+f.block); if(f.vuln) st.push('脆弱 '+f.vuln); if(f.weak) st.push('弱体 '+f.weak);
   d.appendChild(el('div','foe-st',st.join(' / ')||' '));
   return d;
 }
@@ -1913,7 +2437,7 @@ function renderStatus(){
   if(!s.over&&s.oomIn>0&&s.oomIn<=12) add('OOM まで',s.oomIn,'warn');
   const r=el('span','cell right',s.over?(s.won?'CLEAR':'GAME OVER')+' · reboot で再開':s.combat?'戦闘 ターン '+s.turn:s.turns+' ターン'+(s.next?' · 次 '+s.next:' · 最深部'));
   statusEl.appendChild(r);
-  seedEl.textContent='seed '+s.seed;
+  seedEl.textContent='seed '+s.seed+' (g'+s.genVersion+')';
   renderStage();
 }
 function scrollEnd(){ screen.scrollTop=screen.scrollHeight; }
@@ -2006,12 +2530,13 @@ $('keys').addEventListener('click',e=>{
 });
 
 function start(data){
-  if(data&&typeof data.seed==='number') boot(data.seed,Array.isArray(data.log)?data.log:[]);
+  // 保存した履歴は、生成版が今と同じときだけ再生する（版が違えば同じシードでも別のダンジョンなので、同じシードで始め直す）
+  if(data&&typeof data.seed==='number') boot(data.seed,Array.isArray(data.log)&&data.genVersion===createGame.gen.GEN_VERSION?data.log:[]);
   else boot(null);
   cmd.focus();
 }
 const hot=window.claude&&window.claude.hot;
-if(hot&&hot.snapshot) hot.snapshot(()=>({seed,log:log.slice()}));
+if(hot&&hot.snapshot) hot.snapshot(()=>({seed,genVersion:createGame.gen.GEN_VERSION,log:log.slice()}));
 if(hot&&hot.ready) hot.ready(start); else start((hot&&hot.data)||{});
 })();
 </script>

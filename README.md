@@ -92,10 +92,10 @@ STAT の 1 文字目は `R`（同じ場所）、`S`（別の場所）、`Z`（`-
 - **戦利品**: 敵を倒すと 3 つの候補から 1 つを `apt install <名前>` で加えられる（無料）
 - **man ページ**: 名前が `.1` で終わるファイルを `cat` で読むと、そのコマンドのオプションを覚える
 - **手入れ**: 新しいホストに着くたびに 1 回だけ無料で、`sleep`（HP 30% 回復）、`apt upgrade <コマンド>`（強化）、`apt remove <コマンド>`（1 枚削除）のどれか
-- **apt ミラー**: 各ホストのどこかにある `mirror` ディレクトリがショップ。場所は `grep mirror /var/log/syslog`。クレジット (cr) を払えば `apt install` / `upgrade` / `remove` を何度でも使える。品ぞろえと値段は `apt list`
+- **apt ミラー**: 各ホストのどこかにある `mirror` ディレクトリがショップ。場所は `grep mirror /var/log/syslog`。クレジット (cr) を払えば `apt install` / `upgrade` / `remove` を何度でも使える。品ぞろえと値段は `apt list`（デッキ一覧の上に出る）
 - **クレジット**: 敵を倒すか、`wallet.dat` を `cat` すると手に入る
 
-デッキは `deck` か `ls ~/bin`、手札と状況は `hand` で見られる。
+デッキの一覧は `apt list`（`apt` だけでも同じ）、`deck`、`ls ~/bin` のどれでも見られる。`apt list` と `deck` は戦闘中も使えて、山札・手札・捨て札・廃棄の枚数も出る。手札と状況は `hand`。
 
 ## そのほか
 

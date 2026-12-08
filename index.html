@@ -86,53 +86,88 @@ body{
 /* 戦闘ステージ: 戦闘中だけ画面の上 1/3 ほどを使う */
 .stage{
   flex:0 0 auto;min-height:36%;max-height:52%;display:flex;flex-direction:column;gap:4px;
-  padding:8px 16px 10px;border-bottom:1px solid var(--line);overflow:hidden;--cap:22px;
+  padding:8px 16px 10px;border-bottom:1px solid var(--line);overflow:hidden;--px:clamp(3px,0.72vh,5px);
   background:radial-gradient(ellipse 70% 90% at 50% 115%,rgba(255,70,55,.16),transparent 70%),var(--pit);
 }
 .stage[hidden]{display:none}
-.stage[data-n="2"]{--cap:17px}
-.stage[data-n="3"]{--cap:13px}
-.stage[data-n="4"]{--cap:10.5px}
+.stage[data-n="2"]{--px:clamp(2.8px,0.62vh,4.4px)}
+.stage[data-n="3"]{--px:clamp(2.4px,0.52vh,3.8px)}
+.stage[data-n="4"]{--px:clamp(2px,0.44vh,3.2px)}
 .stage-head{display:flex;justify-content:space-between;gap:16px;color:var(--dim);font-size:12px;white-space:pre}
 .stage-head .r{color:var(--amber)}
-.foes{flex:1;min-height:0;display:flex;align-items:flex-end;justify-content:safe center;gap:8px 44px;overflow-x:auto;overflow-y:hidden;scrollbar-color:var(--line) transparent}
+.foes{flex:1;min-height:0;display:flex;align-items:flex-end;justify-content:safe center;gap:8px 40px;overflow-x:auto;overflow-y:hidden;scrollbar-color:var(--line) transparent}
 .foe{flex:none;display:flex;flex-direction:column;align-items:center;font-size:13px;line-height:1.45}
-/* 行数の多いアートほど小さくして、ステージの高さに収める */
+.foe .art-wrap{position:relative;display:flex;align-items:flex-end;justify-content:center;margin:0 0 6px;padding:6px 6px 3px}
 .foe .art{
-  margin:0 0 6px;font-family:var(--mono);line-height:1.08;white-space:pre;color:var(--ink);
-  font-size:clamp(8px,calc(27vh / var(--rows,8)),var(--cap));
-  animation:lurk 3.4s ease-in-out infinite;
+  display:block;width:calc(var(--w) * var(--px));height:calc(var(--h) * var(--px));
+  image-rendering:pixelated;animation:lurk 3.2s ease-in-out infinite;
+  transition:filter .18s,opacity .25s;
 }
 .foe:nth-child(2n) .art{animation-delay:-1.3s}
 .foe:nth-child(3n) .art{animation-delay:-2.2s}
+.foe[data-name="bug"] .art{animation-name:bug-idle;animation-duration:2.4s;animation-timing-function:steps(2)}
+.foe[data-name="worm"] .art{animation-name:worm-idle;animation-duration:3s}
+.foe[data-name="forkbomb"] .art{animation-name:bomb-idle;animation-duration:1.4s}
+.foe[data-name="daemon"] .art{animation-name:heavy-idle;animation-duration:3.6s}
+.foe[data-name="oom_killer"] .art{animation-name:float-idle;animation-duration:3.8s}
+.foe[data-name="rootkit"] .art{animation:heavy-idle 3.6s ease-in-out infinite,glitch 4.6s steps(1) infinite}
+.foe[data-name="hidden"] .art{animation:float-idle 3.4s ease-in-out infinite,glitch 3.6s steps(1) infinite}
 @keyframes lurk{50%{transform:translateY(-3px)}}
-/* 攻撃態勢の敵は赤くにじんで脈打つ */
-.foe.atk .art{animation:lurk 3.4s ease-in-out infinite,menace 1.5s ease-in-out infinite}
-@keyframes menace{0%,100%{text-shadow:0 0 0 transparent}50%{text-shadow:0 0 10px rgba(255,80,60,.85),0 0 2px rgba(255,80,60,.6)}}
-.foe[data-name="bug"] .art{color:#a6d38e}
-.foe[data-name="worm"] .art{color:#e79ab9}
-.foe[data-name="zombie"] .art{color:#9fb7a4}
-.foe[data-name="forkbomb"] .art{color:var(--amber)}
-.foe[data-name="daemon"] .art{color:var(--coral)}
-.foe[data-name="oom_killer"] .art{color:#d9d2e6}
-.foe[data-name="rootkit"] .art{color:#ff5c6c;animation:lurk 3.4s ease-in-out infinite,glitch 5s steps(1) infinite}
-.foe[data-name="rootkit"].atk .art{animation:lurk 3.4s ease-in-out infinite,glitch 5s steps(1) infinite,menace 1.5s ease-in-out infinite}
-.foe[data-name="hidden"] .art{color:var(--dim);animation:lurk 3.4s ease-in-out infinite,glitch 4s steps(1) infinite}
-@keyframes glitch{0%,91%,100%{opacity:1;filter:none}92%{opacity:.35;filter:blur(.6px)}94%{opacity:1}96%{opacity:.55;filter:blur(.3px)}}
+@keyframes bug-idle{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes worm-idle{0%,100%{transform:translateY(0) skewX(0deg)}50%{transform:translateY(-3px) skewX(2deg)}}
+@keyframes bomb-idle{0%,100%{transform:scale(1)}50%{transform:scale(1.04,.97) translateY(-2px)}}
+@keyframes heavy-idle{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes float-idle{0%,100%{transform:translateY(-1px)}50%{transform:translateY(-6px)}}
+@keyframes glitch{
+  0%,89%,100%{opacity:1;filter:none;transform:none}
+  90%{opacity:.45;transform:translateX(-3px);filter:hue-rotate(15deg)}
+  92%{opacity:1;transform:translateX(2px)}
+  94%{opacity:.6;transform:translateX(-1px)}
+  96%{opacity:1;transform:none}
+}
+.foe .art .px-glow{animation:glow-pulse 1.8s ease-in-out infinite}
+@keyframes glow-pulse{0%,100%{opacity:1}50%{opacity:.45}}
+/* 修飾・状態異常の視覚連動 */
+.foe.af-low .art{animation-duration:5.4s}
+.foe.af-fast .art{filter:drop-shadow(-5px 0 0 rgba(255,117,102,.32)) drop-shadow(0 0 6px rgba(240,181,74,.45))}
+.foe.af-thread .art{filter:drop-shadow(-6px 0 0 rgba(134,189,234,.34)) drop-shadow(6px 0 0 rgba(229,143,184,.34))}
+.foe.af-leader .art{filter:drop-shadow(0 0 8px rgba(240,181,74,.6))}
+.foe.is-keeper .art{filter:drop-shadow(0 0 9px rgba(240,181,74,.75))}
+.foe.is-vuln .art{filter:drop-shadow(0 0 6px rgba(229,143,184,.75))}
+.foe.is-weak .art{filter:saturate(.55) brightness(.85)}
+/* 攻撃態勢の敵は赤オーラ＋目・コアが赤熱 */
+.foe.atk .art{filter:drop-shadow(0 0 8px rgba(255,80,60,.82)) drop-shadow(0 0 2px rgba(255,117,102,.9))}
+.foe.atk .art .px-eye{fill:#ff384c !important;animation:eye-rage .75s ease-in-out infinite}
+@keyframes eye-rage{0%,100%{opacity:1}50%{opacity:.58}}
+/* ガード防壁ライン・バッジ */
+.foe .fx-shield{
+  position:absolute;left:2px;right:2px;bottom:0;height:3px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--sky),transparent);box-shadow:0 0 8px var(--sky);
+}
+.foe .fx-badge{
+  position:absolute;top:-2px;left:50%;transform:translateX(-50%);
+  font-size:10px;line-height:1.15;padding:1px 5px;border-radius:3px;white-space:nowrap;font-weight:600;
+  background:rgba(240,181,74,.22);color:var(--amber);border:1px solid var(--amber);pointer-events:none;
+}
+.foe.is-stun .art,.foe[data-name].is-stun .art{animation:none;filter:grayscale(.75) brightness(.8)}
+.foe.is-stun .art .px-eye{animation:none}
 .foe-name{color:var(--coral);font-weight:600}
 .foe-hp{white-space:pre;color:var(--ink)}
 .foe-intent{color:var(--dim)}
 .foe-intent.atk{color:var(--amber)}
 .foe-st{color:var(--sky);font-size:12px}
 .foe.hurt .art,.foe[data-name].hurt .art{animation:foehit .36s steps(3)}
-@keyframes foehit{0%{transform:translateX(-5px);color:var(--coral)}50%{transform:translateX(5px);color:var(--ink)}100%{transform:none}}
-.foe.dead .art,.foe[data-name].dead .art{opacity:.22;animation:none}
+@keyframes foehit{0%{transform:translateX(-5px);filter:brightness(2.5) saturate(0)}50%{transform:translateX(5px);filter:drop-shadow(0 0 10px var(--coral)) brightness(1.35)}100%{transform:none;filter:none}}
+.foe.dead .art,.foe[data-name].dead .art{opacity:.2;filter:grayscale(.9) contrast(1.15);animation:none}
+.foe.dead .art .px-glow,.foe.dead .art .px-eye{animation:none}
 .foe.dead .foe-name,.foe.dead .foe-hp{color:var(--dim)}
-@media (prefers-reduced-motion:reduce){.foe .art,.foe[data-name] .art,.foe.atk .art,.foe.hurt .art{animation:none}.foe.atk .art{text-shadow:0 0 8px rgba(255,80,60,.7)}}
+@media (prefers-reduced-motion:reduce){
+  .foe .art,.foe[data-name] .art,.foe.atk .art,.foe.hurt .art,.foe .art .px-glow,.foe.atk .art .px-eye{animation:none}
+}
 @media (max-width:560px){
-  .stage{padding:6px 10px 8px;--cap:clamp(9px,3.6vw,15px)}
-  .stage[data-n="2"]{--cap:clamp(8px,2.6vw,11px)}
-  .stage[data-n="3"],.stage[data-n="4"]{--cap:clamp(7px,2vw,9px)}
+  .stage{padding:6px 10px 8px;--px:clamp(2.8px,1.05vw,4px)}
+  .stage[data-n="2"]{--px:clamp(2.4px,0.8vw,3.2px)}
+  .stage[data-n="3"],.stage[data-n="4"]{--px:clamp(2px,0.62vw,2.6px)}
   .foes{gap:6px 16px}
   .foe{font-size:11px}
   .foe-st{font-size:10px}
@@ -2236,7 +2271,7 @@ function battle(){   // 戦闘ステージ用。戦闘中でなければ null
   const C=G.C; if(!C) return null;
   return {turn:C.turn,cpu:C.cpu,cpuMax:CPU,block:C.block,foes:here().map(pr=>pr.hidden?{hidden:true,key:'hidden'}:
     {key:String(pr.pid),name:pr.name,pid:pr.pid,hp:pr.hp,maxhp:pr.maxhp,intent:intentText(pr),atk:attacking(pr),block:pr.block,vuln:pr.vulnT,weak:pr.weakT,boss:!!pr.def.boss,
-     affix:pr.affix.slice(),affixName:pr.affix.map(k=>AFFIX[k].name),stat:(pr.def.stat||'R')+pr.affix.join(''),stun:pr.stun||0})};
+     keeper:!!pr.drop,affix:pr.affix.slice(),affixName:pr.affix.map(k=>AFFIX[k].name),stat:(pr.def.stat||'R')+pr.affix.join(''),stun:pr.stun||0})};
 }
 return {exec,complete,status,intro,idle,battle,_G:G};
 }
@@ -2270,116 +2305,317 @@ function renderPrompt(){
   ps1.textContent='';
   promptSegs().forEach(s=>ps1.appendChild(el('span',s[1],s[0])));
 }
-/* ---------- 戦闘ステージ（画面上部のアスキーアート） ---------- */
-const ART={
-bug:String.raw`
- \   \     .-----.     /   /
-  \   \   / @   @ \   /   /
----\   \_|  @   @  |_/   /---
-    '--._|  \vvv/  |_.--'
----/   / |  /^^^\  | \   \---
-  /   /   \_______/   \   \
- /   /    /  | |  \    \   \
-`,
-worm:String.raw`
-         .---------.
-        /  .-----.  \
-       |  / vvvvv \  |
-       | | >     < | |
-       |  \ ^^^^^ /  |
-        \  '-----'  /
-      .--'         /
-     /     .------'
-    |     /      ___
-     \    '-----'   '.
-~~~~~~'-.._______..-'~~~~~
-`,
-zombie:String.raw`
-        .-'''''-.
-       /  _   _  \
-  .   |  (X) (.)  |   .
- /|   |     A     |   |\
-| |    \ |+|+|+| /    | |
- \ \    '-.___.-'    / /
-  \ '--.__|   |__.--' /
-   '--.   defunct  .--'
-       |    |    |
-       |____|____|
-`,
-forkbomb:String.raw`
-       \   |   /
-     '.  \ | /  .'
-    ---   -*-   ---
-           ,'
-       .---'---.
-     .'  \   /  '.
-    /   ( o o )   \
-   |  :(){:|:&};:  |
-    \   \VVVVV/   /
-     '.         .'
-       '-.....-'
-`,
-daemon:String.raw`
-  /\               /\
- /  \             /  \
- \   \  _______  /   /
-  \   '-'     '-'   /
-   |   __     __   |
-   |   \o\   /o/   |
-   |       V       |
-   |  \VVVVVVVVV/  |
-    \  \^^^^^^^/  /
-     '-._______.-'
-`,
-oom_killer:String.raw`
-        .-----.          ____
-      .'       '.       /    \
-     /   .---.   \     |      \
-    |   / x x \   |    |
-    |   \  ^  /   |    |
-     \   |||||   /     |
-     /'.  '-'  .'\     |
-    /   '-----'   \    |
-   /     OUT OF    \   |
-  /      MEMORY     \  |
- '-------------------' |
-`,
-rootkit:String.raw`
-            _.-=========-._
-         .-'    R O O T    '-.
-       .'    .--.     .--.    '.
-      /     / ## \   / ## \     \
-     |      \ ## /   \ ## /      |
-     |       '--'  A  '--'       |
-      \     |VVVVVVVVVVVVV|     /
-   /\  '.   |^^^^^^^^^^^^^|   .'  /\
-  /  \    '-._____________.-'    /  \
- / /\ \   /    [ uid=0 ]    \   / /\ \
-/_/  \_\_/___________________\_/_/  \_\
-`,
-hidden:String.raw`
-   .      .        .      .
-      .                 .
-          .--.  .--.
-   .     ( @  )( @  )     .
-          '--'  '--'
-      .        ^^       .
-   .      .        .      .
-`
+/* ---------- 戦闘ステージ（画面上部のピクセルアート） ---------- */
+const PIXEL_ART={
+bug:{
+  pal:{k:'#1f3322',d:'#437540',b:'#7ec26b',h:'#bce8a0',t:'#d9b45b',m:'#8f9db0',E:'#f2ff8a',R:'#ff5566'},
+  eye:'E',glow:'R',
+  g:[
+    '....................',
+    '......m......m......',
+    '.......m....m.......',
+    '.....kkkkkkkkkk.....',
+    '...kkddbbhhbbddkk...',
+    '..kddbtbhhhhbtbddk..',
+    '.mkdbbtbbRRbbtbbdkm.',
+    'm.kdbbtbbRRbbtbbdk.m',
+    'm.kdbbbthhhhtbbbdk.m',
+    '.mkddbbbbbbbbbbddkm.',
+    '..kdddkkkkkkkkdddk..',
+    '.mkdkEEdkddkdEEdkkm.',
+    'm..kdEEdkddkdEEdk..m',
+    'm..kddkkddddkkddk..m',
+    '..mkddkEddddEkddkm..',
+    '.m..kkddddddddkk..m.',
+    'm....kmm....mmk....m',
+    '.....m.m....m.m.....',
+    '....................',
+    '....................',
+  ]
+},
+worm:{
+  pal:{k:'#3b172e',d:'#873860',b:'#cf6b9b',h:'#f5b5d4',v:'#1d0917',w:'#f7eedc',E:'#fff096',G:'#ffd9ee',c:'#4c4166'},
+  eye:'E',glow:'G',
+  g:[
+    '........................',
+    '........kkkkkkkk........',
+    '......kkddbbbbddkk......',
+    '.....kdEbhhbbhhbEdk.....',
+    '....kdbwvwvwvwvwvbdk....',
+    '....kdvvvvvvvvvvvvdk....',
+    '....kdwvvvvwvwvvvwdk....',
+    '....kdbvwvwvvvwvwbdk....',
+    '.....kdEbbbbbbbbEdk.....',
+    '......kkddGGGGddkk......',
+    '........kddbbhhk........',
+    '.......kddbbhhbdk.......',
+    '......kddGGbbhhbdk......',
+    '.....kddbbhhbbddk.......',
+    '.....kdbhhbbdddk........',
+    '......kdGGbbddkk........',
+    '.......kddbbhhdkk.......',
+    '........kddbbhhbdkk.....',
+    '....cc...kdGGbbhhbdk..cc',
+    '..cccccc..kddbbhhbdkcccc',
+    '.cccccccc..kkddbbbbkcccc',
+    '...ccccccc...kkddddkcc..',
+    '......ccccccc..kkkk.....',
+    '........................',
+  ]
+},
+zombie:{
+  pal:{k:'#1f2e25',d:'#4b6959',b:'#80a38e',h:'#b8d4c1',c:'#3a334a',p:'#efe2b4',r:'#d94e4e',m:'#aebbd0',E:'#ccffd6'},
+  eye:'E',glow:'',
+  g:[
+    '........................',
+    '.........kkkkkk.........',
+    '.......kkbbhhbbkk.......',
+    '......kbbhppppbbbk......',
+    '.....kbbbhprrpbbbdk.....',
+    '.....kbbbkpprkbbbdk.....',
+    '....kbrkrkpppkbbkbdk....',
+    '....kbbkrbbhbbkEEbdk....',
+    '....kbrkrbbhbbkEEbdk....',
+    '.....kbbbbbddbbbbdk.....',
+    '......kbbkdkdkbbdk......',
+    '.......kkbbbbbbkk...m...',
+    '....kkkcckddddkcck.mm...',
+    '...kbbkcccdmmddcckmm....',
+    '..kbbkccddmddmddckk.....',
+    '..kddkccddcddcddckbbk...',
+    '...kk.kcddcddcddckbbk...',
+    '......kcddcddcddckddk...',
+    '......k.cckddkcc.k.kk...',
+    '........c.kddk.c........',
+    '..........kddk..........',
+    '.........k.dd.k.........',
+    '.........k....k.........',
+    '........................',
+  ]
+},
+forkbomb:{
+  pal:{k:'#21182b',d:'#3c2e4a',b:'#614d73',h:'#947ca8',a:'#c78024',y:'#f2b84b',E:'#fff6bd',F:'#ff6247'},
+  eye:'E',glow:'F',
+  g:[
+    '...F............F...',
+    '..FEF..........FEF..',
+    '...F.y........y.F...',
+    '......y......y......',
+    '.......y....y.......',
+    '.......kaaaak.......',
+    '......kkyyyykk......',
+    '....kkbbhhybbbkk....',
+    '...kbbhhbbdbbbbdk...',
+    '..kbbhhbbbbbbbbbdk..',
+    '..kbbkEEkbbkEEkbdk..',
+    '..kbbkEEkbbkEEkbdk..',
+    '..kbbbbbbdbbbbbbdk..',
+    '..kbbkEkEkkEkEkbdk..',
+    '..kddkkEkkkkEkkddk..',
+    '...kddddkddkddddk...',
+    '....kkdddyydddkk....',
+    '......kkkyykkk......',
+    '........kkkk........',
+    '....................',
+  ]
+},
+daemon:{
+  pal:{k:'#2e0f18',d:'#7d202c',b:'#cc3e40',h:'#ff7566',n:'#e8d8c3',s:'#948172',c:'#3c223a',m:'#b3bfd4',E:'#ffd866',G:'#fff8d6'},
+  eye:'E',glow:'G',
+  g:[
+    '............................',
+    '.kk..............kk.....m...',
+    'knnk............knnk..m.m.m.',
+    'knsnk..........knsnk..m.m.m.',
+    '.knsnk..kkkk..knsnk...mGmGm.',
+    '..knsnkkbbbbkknsnk.....mmm..',
+    '...knskbhhhhbksnk.......m...',
+    '....kkbhhhhhhbkk........m...',
+    '...kbbhbbhhbbhbbk.......m...',
+    '...kbbkEkhhkEkbbk.......m...',
+    '...kbbkkEhhEkkbbk.......m...',
+    '....kbbbbddbbbbk........m...',
+    '....kbbnknknkbbk........m...',
+    '..kkkcckddddkcckkk......m...',
+    '.kcckbbhbbbbhbbkcck.....m...',
+    'kcckbbhhbEEbhhbbkcck....m...',
+    'kckbbhhbEGEGbhhbbkckkkkkmm..',
+    'kckbbhbbEGGGbhhbbkbbbbbbmk..',
+    'kckddbbbbEEbbbbbddkdddkkmm..',
+    'kcckddbbbbdbbbbddkcck...m...',
+    '.kcckddbbbbbbbddkcck....m...',
+    '..kcckkddddddddkkck.....m...',
+    '...kk..kddkkddk..k......m...',
+    '.......kddkkddk.........m...',
+    '......kddk..kddk........m...',
+    '.....kddk....kddk.......m...',
+    '....kkkk......kkkk......m...',
+    '............................',
+  ]
+},
+oom_killer:{
+  pal:{k:'#1a1426',v:'#0d0914',d:'#3d3552',b:'#695f85',h:'#b0a6cc',w:'#ebe6f5',s:'#7c8ba6',c:'#86bdea',E:'#ccf0ff',G:'#ff6b6b'},
+  eye:'E',glow:'G',
+  g:[
+    '............................',
+    '......EEEEccccccccccs.......',
+    '....EEccccGGGGcccccccs......',
+    '...EEccckkkkkkkkkccccss.....',
+    '..EEcckkbbhhhhbbkkcccss.....',
+    '..EEckbbhhhhhhhhbbk.ccs.....',
+    '..E.kbbhvvvvvvvhbbk..ks.....',
+    '....kbbvvwwwwwwvvbbk.ks.....',
+    '...kbbvvwwwwwwwwvvbbkks.....',
+    '...kbbvvwkEwwEkwvvbbkks.....',
+    '...kbbvvwwkwwkwwvvbbkks.....',
+    '...kbbvvwkEwwEkwvvbbkks.....',
+    '....kbbvvwwwwwwvvbbk.ks.....',
+    '....kddbvvwvwvwvbddk.ks.....',
+    '...kddbbvvvvvvvvbbddkks.....',
+    '..kddbbbhhbbbbhhbbbddks.....',
+    '.kddbbbbhhbbbbhhbbbbdks.....',
+    '.kddbbbbbhhbbhhbbbbbkwwk....',
+    'kddbbbbbbbhhhhbbbbbbkwwk....',
+    'kdddbbbbbbbhhbbbbbbddks.....',
+    '.kdddbbbbbbbbbbbbbddkks.....',
+    '..kdddbbbbbbbbbbbddk.ks.....',
+    '..kdd.kddbbbbbbddk.d.ks.....',
+    '...k..kd..bbbb..dk...ks.....',
+    '......k...dddd...k...ks.....',
+    '.....k..d......d..k..ks.....',
+    '.......k........k....ks.....',
+    '............................',
+  ]
+},
+rootkit:{
+  pal:{k:'#1a0712',r:'#4a0d20',d:'#87162e',b:'#d62e4b',h:'#ff6678',g:'#cc8e2b',y:'#f7d172',w:'#f5e1e4',E:'#fff2f5',G:'#ff1e45'},
+  eye:'E',glow:'G',
+  g:[
+    '....................................',
+    '.................yy.................',
+    '.......y........kyyk........y.......',
+    '......kyk......kyGGyk......kyk......',
+    '......kygk....kyGGGGyk....kgyk......',
+    '.......kygkk.kyGEEEEGyk.kkgyk.......',
+    '.......kgggggyyGGGGGGyygggggk....G..',
+    '......kkddddggyyyyyyyyggddddkk......',
+    '....kkddbbbbddggggggggddbbbbddkk....',
+    '...kdbbbhhhhbbbddddddbbbhhhhbbbdk...',
+    '..kdbbbhhhhhbbbbkkEkbbbbhhhhhbbbdk..',
+    '.kdbbhhbGGbbbbbbkkEkbbbbbbGGbhhbbdk.',
+    '.kdbbhhGGEEbbbbbkkkkbbbbbEEGGhhbbdk.',
+    '.kdbbhhbGGEEbbbbhhhhbbbbEEGGbhhbbdk.',
+    '.kdbbbhbbGGbbbbhhhhhhbbbbGGbbhbbbdk.',
+    '..kddbbbbbbbbbhhddddhhbbbbbbbbbddk..',
+    '..kddbbbkwwkwwkwwkkwwkwwkwwkbbbddk..',
+    '...kddbbkwwwwkwwwwwwwwkwwwwkbbddk...',
+    '...krddbbkkkwwwwwwwwwwwwkkkbbddrk...',
+    '..krrddbbbbkwwkwwkkwwkwwkbbbbddrrk..',
+    '.krr.kddbbbbkkkddGGddkkkbbbbddk.rrk.',
+    '.kr..kkddbbbbddGGGGGGddbbbbddkk..rk.',
+    'krr.kr.kkdddddddGGGGddddddd.kk.kr.rk',
+    'kr..kr..krdddbddddddddbdddrk..kr..kr',
+    'k..krr.krrkddddkrddrkddddkrrk.rrk..k',
+    '..krr..kr..kddrk.kr.krddk..rk..rrk..',
+    '.krr..kr...krrk..kr..krrk...rk..rrk.',
+    '.kr...k...krrk...k....krrk...k...rk.',
+    'k........krrk..........krrk........k',
+    '.........kr..............rk.........',
+    '....................................',
+    '....................................',
+  ]
+},
+hidden:{
+  pal:{k:'#231c30',d:'#3e3352',b:'#65587d',h:'#9588ad',E:'#f2eadb',G:'#ff5c6c'},
+  eye:'E',glow:'G',
+  g:[
+    '........................',
+    '......G....GG....G......',
+    '.......G..G..G..G.......',
+    '........dd....dd........',
+    '......ddddbbbbdddd...h..',
+    '....dddbbbhhhhbbbddd....',
+    '..hhddbbhhddddddhhbbdd..',
+    '..ddbbddkddddddkddbbdd..',
+    '..dbbddkkEEddEEkkddbbd..',
+    '..dbbddkEEEddEEEkddbbd..',
+    '.hdbbddkkEEddEEkkddbbdh.',
+    '..dbbbddddddddddddbbbd..',
+    '..ddbbbddddbbddddbbbddhh',
+    '...ddbbbbdGddGdbbbbdd...',
+    '.h.ddbbbbddddddbbbbdd...',
+    '....ddbbbddddddbbbdd....',
+    '...h.ddbbddddddbbdd.h...',
+    '.....ddbbdd..ddbbdd.....',
+    '....dd.dbdd..ddbd.dd....',
+    '....d..ddd....ddd..d....',
+    '.......dd......dd.......',
+    '.....d..d......d..d.....',
+    '........................',
+    '........................',
+  ]
+}
 };
-function artText(name){
-  const a=(ART[name]||ART.hidden).replace(/^\n/,'').replace(/\n$/,'').split('\n');
-  const w=Math.max(...a.map(x=>x.length));
-  return a.map(x=>x.padEnd(w)).join('\n');
+const SVG_NS='http://www.w3.org/2000/svg', ART_CACHE=new Map();
+const AFFIX_CLS={'<':'af-fast',l:'af-thread',s:'af-leader',N:'af-low'};
+function artSvg(name){
+  const key=PIXEL_ART[name]?name:'hidden';
+  if(!ART_CACHE.has(key)){
+    const m=PIXEL_ART[key], h=m.g.length, w=m.g[0].length;
+    const svg=document.createElementNS(SVG_NS,'svg');
+    svg.setAttribute('viewBox','0 0 '+w+' '+h);
+    svg.setAttribute('shape-rendering','crispEdges');
+    svg.setAttribute('aria-hidden','true');
+    svg.setAttribute('class','art');
+    svg.style.setProperty('--w',w); svg.style.setProperty('--h',h);
+    const gBody=document.createElementNS(SVG_NS,'g');
+    const gGlow=document.createElementNS(SVG_NS,'g'); gGlow.setAttribute('class','px-glow');
+    const gEye=document.createElementNS(SVG_NS,'g'); gEye.setAttribute('class','px-eye');
+    for(let y=0;y<h;y++){
+      const row=m.g[y];
+      for(let x=0;x<w;){
+        const ch=row[x]; if(ch==='.'){ x++; continue; }
+        let len=1; while(x+len<w&&row[x+len]===ch) len++;
+        const r=document.createElementNS(SVG_NS,'rect');
+        r.setAttribute('x',x); r.setAttribute('y',y); r.setAttribute('width',len); r.setAttribute('height',1); r.setAttribute('fill',m.pal[ch]);
+        if(m.eye&&m.eye.includes(ch)){ r.setAttribute('class','px-eye'); gEye.appendChild(r); }
+        else if(m.glow&&m.glow.includes(ch)) gGlow.appendChild(r);
+        else gBody.appendChild(r);
+        x+=len;
+      }
+    }
+    svg.appendChild(gBody);
+    if(gGlow.childNodes.length) svg.appendChild(gGlow);
+    if(gEye.childNodes.length) svg.appendChild(gEye);
+    ART_CACHE.set(key,svg);
+  }
+  return ART_CACHE.get(key).cloneNode(true);
 }
 const stage=$('stage'), foesEl=$('foes'), stageL=$('stage-l'), stageR=$('stage-r');
 let prevFoes=new Map(), prevKills=0, stageTimer=null, replaying=false;
 function hpBar(hp,max){ const n=12, on=Math.max(hp>0?1:0,Math.round(hp/max*n)); return '['+'#'.repeat(on)+'-'.repeat(n-on)+'] '+hp+'/'+max; }
 function foeCard(f,cls){
-  const d=el('div','foe'+(cls?' '+cls:'')+(f.boss?' boss':'')+(f.atk&&cls!=='dead'?' atk':'')); d.dataset.name=f.hidden?'hidden':f.name;
-  const art=artText(f.hidden?'hidden':f.name), pre=el('pre','art',art);
-  pre.style.setProperty('--rows',art.split('\n').length);
-  d.appendChild(pre);
+  const alive=!f.hidden&&cls!=='dead';
+  const c=['foe'];
+  if(cls) c.push(cls);
+  if(f.boss) c.push('boss');
+  if(alive){
+    if(f.affix) f.affix.forEach(k=>{ if(AFFIX_CLS[k]) c.push(AFFIX_CLS[k]); });
+    if(f.keeper) c.push('is-keeper');
+    if(f.vuln) c.push('is-vuln');
+    if(f.weak) c.push('is-weak');
+    if(f.atk&&!f.stun) c.push('atk');
+    if(f.stun) c.push('is-stun');
+  }
+  const d=el('div',c.join(' ')); d.dataset.name=f.hidden?'hidden':f.name;
+  const wrap=el('div','art-wrap');
+  wrap.appendChild(artSvg(f.hidden?'hidden':f.name));
+  if(alive){
+    if(f.block) wrap.appendChild(el('span','fx-shield'));
+    if(f.stun) wrap.appendChild(el('span','fx-badge','[ STOP ]'));
+    else if(f.keeper) wrap.appendChild(el('span','fx-badge','KEY'));
+  }
+  d.appendChild(wrap);
   if(f.hidden){
     d.appendChild(el('div','foe-name','???'));
     d.appendChild(el('div','foe-hp','[????????????]'));

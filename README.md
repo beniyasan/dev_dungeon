@@ -111,7 +111,7 @@ STAT の 1 文字目は `R`（同じ場所）、`S`（別の場所）、`Z`（`-
   - `<script id="engine">` — ゲームエンジン。DOM に触らない
     - `GEN` — 自動生成。シードから各階の計画を作り（`planFloor`）、検査する（`validatePlan`）。不合格なら作り直し、20 回で合格しなければ最小構成（`fallbackPlan`）を使う
     - `createGame(seed)` — 計画を実体にして（`buildFloor`）、`exec` / `complete` / `status` / `battle` / `idle` を返す
-  - 2 つ目の `<script>` — ターミナル UI（入力、履歴、補完、ステータスバー、戦闘ステージとアスキーアートの敵）
+  - 2 つ目の `<script>` — ターミナル UI（入力、履歴、補完、ステータスバー、戦闘ステージとピクセルアートの敵）
 - `test/` — エンジンを取り出して Node で動かすテスト
 - `docs/generation-design.md` — 自動生成の設計書
 

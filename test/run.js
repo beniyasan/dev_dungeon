@@ -504,6 +504,40 @@ if(mode==='unit'){
     ok('起動時のホームの potion はサイズ 256',home&&home.effect==='potion'&&home.size===256,home&&home.size); }
   { const P=createGame.plan(777,3).plan, v=GEN.validatePlan(P), Q=clone(P); Q.procs[0].pid=Q.procs[1].pid; const R=clone(P); R.files=R.files.filter(f=>f.name!=='syslog');
     ok('validatePlan: 採用した計画は違反なし、壊した計画は検出する',v.length===0&&GEN.validatePlan(Q).some(x=>x.startsWith('V2'))&&GEN.validatePlan(R).some(x=>x.startsWith('V3'))); }
+  // --- エンディング・事後レポート・クリア後コマンド
+  { const g=createGame(2026,{immortal:true}), G=g._G;
+    // 5 階まで通常どおり bot と同じ手順で進めるのではなく、5 階計画を差し込んでボス戦〜クリアを検証
+    const P5=clone(createGame.plan(2026,5).plan);
+    const a=start(2026,P5,{immortal:true});
+    const b=a.G.host.procs.find(x=>x.def.boss);
+    a.ex('cd /root'); b.hp=1; hand(a.G,['kill -9']);
+    a.ex('kill -9 '+b.pid);
+    ok('rootkit 撃破時は戦利品（apt install）が出ない',!a.G.C&&!a.G.reward,'reward='+a.G.reward);
+    const w=a.ex('cat /root/flag.txt'), wt=text(w), rep=a.g.report();
+    ok('クリア時: won / winBeats / INCIDENT REPORT が出力される',a.G.won&&a.G.over&&w.won&&Array.isArray(w.winBeats)&&JSON.stringify(w.winBeats.flat())===JSON.stringify(w.lines)&&/FLAG\{/.test(wt)&&/INCIDENT REPORT/.test(wt)&&/STYLE/.test(wt)&&/ROUTE/.test(wt)&&/FINAL ~\/bin/.test(wt),wt.slice(0,120));
+    ok('report(): 5 ホスト分の経路があり末尾が core05、turns/kills の合計が一致',!!rep&&rep.floors.length===5&&rep.floors[4].name==='core05'&&rep.floors.reduce((s,f)=>s+f.turns,0)===a.G.turns&&rep.floors.reduce((s,f)=>s+f.kills,0)===a.G.kills);
+    const t0=a.G.turns, d0=a.G.deck.length, cr0=a.G.cr;
+    const sh=a.ex('share'), rp=a.ex('report'), dk=a.ex('deck'), hs=a.ex('history'), st=a.ex('status');
+    ok('クリア後: share / report / deck / history / status が使え、ターンが進まない',!!sh.share&&sh.share.includes(rep.style)&&sh.share.includes('seed 2026')&&/INCIDENT REPORT/.test(text(rp))&&/デッキ/.test(text(dk))&&/cat \/root\/flag\.txt/.test(text(hs))&&/HP/.test(text(st))&&a.G.turns===t0&&a.G.deck.length===d0&&a.G.cr===cr0);
+    const bad1=a.ex('apt upgrade kill'), bad2=a.ex('rm /NOTE.txt');
+    ok('クリア後: apt upgrade や rm は弾かれる',/セッションは完了している/.test(text(bad1))&&/セッションは完了している/.test(text(bad2)));
+    ok('クリア後: Tab 補完で share が補完できる',a.g.complete('sha').line==='share ');
+    ok('クリア前: 死亡時（GAME OVER）は deck / share が弾かれる',(()=>{ const dg=createGame(99); dg.exec('rm -rf / --no-preserve-root'); return dg._G.over&&!dg._G.won&&/セッションは終了している/.test(text(dg.exec('deck')))&&/セッションは終了している/.test(text(dg.exec('share'))); })()); }
+  { const mkWin=(setupFn)=>{
+      const P5=clone(createGame.plan(3030,5).plan);
+      const a=start(3030,P5);
+      setupFn(a.G);
+      a.G.host.procs=a.G.host.procs.filter(x=>!x.def.boss);
+      a.ex('cat /root/flag.txt');
+      return a.g.report().style;
+    };
+    const sXargs=mkWin(G=>{ G.stats.dmgTaken=10; G.stats.cmdPlays={xargs:5,top:4}; });
+    const sFort=mkWin(G=>{ G.stats.dmgTaken=10; G.deck.push({id:++G.cardId,cmd:'nohup',up:false}); G.stats.cmdPlays={iptables:4,nohup:1}; G.stats.blockGained=120; });
+    const sDbg=mkWin(G=>{ G.stats.dmgTaken=10; G.stats.cmdPlays={gdb:4,strace:4,renice:3}; });
+    const sZero=mkWin(G=>{ G.stats.dmgTaken=0; G.kills=6; });
+    ok('ビルド称号: xargs / nohup+iptables / gdb+strace / ノーダメージが正しく判定される',
+       sXargs==='並列ワンライナー魔術師'&&sFort==='不落の要塞ファイアウォール'&&sDbg==='冷徹なるデバッガ解剖医'&&sZero==='無傷の絶対防衛ライン',
+       [sXargs,sFort,sDbg,sZero].join(' / ')); }
   console.log('unit: '+(count-fails)+' / '+count+' ok');
   process.exit(fails?1:0);
 }
